@@ -24,8 +24,14 @@ body[data-acrylic-fluent] > span > div[style*="--dsh-hover-preview-fade"] { --ds
 }
 /* The macOS sidebar column layers a hard-coded blue vibrancy gradient over its
    fill, except as a narrow-window drawer (whose mask is the first child then).
-   Keep the neutral fill (the column by position, not by a module hash). */
-html[data-platform="darwin"] body[data-acrylic-fluent] ${frame}:not([data-sidebar-drawer]) > div:first-child { background-image: none; }
+   Keep the neutral fill (the column by position, not by a module hash). Since
+   0.2.3-alpha.3 the host's top image layer is the opaque window-fullscreen fill
+   (--dsh-sidebar-fullscreen-fill, transparent outside fullscreen): keep only
+   that layer. Older hosts leave the variable undefined, so the declaration
+   computes to none as before. */
+html[data-platform="darwin"] body[data-acrylic-fluent] ${frame}:not([data-sidebar-drawer]) > div:first-child {
+  background-image: linear-gradient(var(--dsh-sidebar-fullscreen-fill), var(--dsh-sidebar-fullscreen-fill));
+}
 body[data-acrylic-fluent] [data-changed-files],
 body[data-acrylic-fluent][data-ds-dark-theme] [data-changed-files] {
   --changes-fill: var(--dsw-alias-bg-layer-1);
@@ -145,28 +151,34 @@ function tagCss(modules: HostModules): string {
   return tag ? `body[data-acrylic-fluent] ${tag} { border-radius: var(--dsw-radius-xs); }\n` : '';
 }
 
-// Official text quotes. The selection's floating action is a pill button on
-// the opaque floating fill: give it the Win10 flyout look (acrylic, square,
-// the panel depth it already uses); Reveal and press reach it as a button.
+// Official text quotes. The selection's floating action is a pill on the
+// opaque floating fill: give it the Win10 flyout look (acrylic, square, the
+// panel depth it already uses); Reveal and press reach its buttons. Since DSH
+// 0.3.0 the pill is a [data-selection-action-bar] wrapper (999px radius,
+// overflow: hidden) holding the transparent Quote button and other plugins'
+// selection actions; earlier hosts paint the pill on the Quote button itself.
 // Quote previews (the composer chip and the excerpt in sent messages) are
 // accent text with a round remove button: a square accent-tinted label like
 // the Win10 Tag, and a square remove button.
+const SELECTION_BAR = '[data-selection-action-bar]';
 function quoteCss(modules: HostModules): string {
   const action = modules.select('quoteAction');
   const fluent = 'body[data-acrylic-fluent]';
   const tint = (amount: number) => `color-mix(in srgb, var(--dsw-alias-state-business-primary) ${amount}%, transparent)`;
-  return `${action ? `
-${fluent} button${action} { border-radius: var(--dsw-radius-sm); }
+  // A Quote button inside the bar stays transparent: only the pill gets the material.
+  const pill = action ? `:is(${SELECTION_BAR}, button${action}:not(${SELECTION_BAR} > *))` : SELECTION_BAR;
+  return `
+${fluent} ${pill} { border-radius: var(--dsw-radius-sm); }
 @supports (backdrop-filter: blur(1px)) {
-  ${fluent} button${action} {
+  ${fluent} ${pill} {
     background: color-mix(in srgb, var(--dsw-alias-button-floating-fill) 85%, transparent);
     backdrop-filter: var(--dsw-menu-backdrop-filter);
-  }
+  }${action ? `
   @media (hover: hover) {
     ${fluent} button${action}:hover { background: color-mix(in srgb, var(--dsw-alias-button-floating-hover) 90%, transparent); }
   }
-  ${fluent} button${action}:focus-visible { background: color-mix(in srgb, var(--dsw-alias-button-floating-hover) 90%, transparent); }
-}` : ''}
+  ${fluent} button${action}:focus-visible { background: color-mix(in srgb, var(--dsw-alias-button-floating-hover) 90%, transparent); }` : ''}
+}
 /* The light tint stays at 7%: 10% drops the accent text to about 3.7:1. */
 ${fluent} [data-quote-preview] { padding-inline: 4px; border-radius: var(--dsw-radius-xs); background: ${tint(7)}; }
 ${fluent}[data-ds-dark-theme] [data-quote-preview] { background: ${tint(10)}; }

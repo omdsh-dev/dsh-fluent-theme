@@ -82,7 +82,7 @@ dsh plugin --profile web add @shellraining/dsh-fluent-theme
 
 **桌面端（Electron）：** 在应用内打开 **插件 → 添加插件**（或使用桌面端自带 CLI），搜索安装 `@shellraining/dsh-fluent-theme` 并启用即可。
 
-> 支持 DSH `>=0.2.2-rc.1 <0.3.0`，完美搭配 [Mermaid 图表](https://github.com/omdsh-dev/dsh-mermaid)、[行内代码复制](https://github.com/omdsh-dev/dsh-inline-code-copy) 与 [工作区文件夹](https://github.com/shellRaining/dsh-workspace-folders/tree/main/packages/client/ui-workspace/fork) 插件。
+> 支持 DSH `>=0.2.2-rc.1 <0.4.0`，完美搭配 [Mermaid 图表](https://github.com/omdsh-dev/dsh-mermaid)、[行内代码复制](https://github.com/omdsh-dev/dsh-inline-code-copy) 与 [工作区文件夹](https://github.com/shellRaining/dsh-workspace-folders/tree/main/packages/client/ui-workspace/fork) 插件。
 
 ---
 

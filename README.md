@@ -82,7 +82,7 @@ dsh plugin --profile web add @shellraining/dsh-fluent-theme
 
 **DSH Desktop (Electron):** open **Plugins → Add Plugin** inside the app (or use its bundled Desktop CLI) and install `@shellraining/dsh-fluent-theme`.
 
-> Requires DSH `>=0.2.2-rc.1 <0.3.0`. Works seamlessly alongside [Mermaid Diagrams](https://github.com/omdsh-dev/dsh-mermaid), [Inline Code Copy](https://github.com/omdsh-dev/dsh-inline-code-copy), and [Workspace Folders](https://github.com/shellRaining/dsh-workspace-folders/tree/main/packages/client/ui-workspace/fork).
+> Requires DSH `>=0.2.2-rc.1 <0.4.0`. Works seamlessly alongside [Mermaid Diagrams](https://github.com/omdsh-dev/dsh-mermaid), [Inline Code Copy](https://github.com/omdsh-dev/dsh-inline-code-copy), and [Workspace Folders](https://github.com/shellRaining/dsh-workspace-folders/tree/main/packages/client/ui-workspace/fork).
 
 ---
 
