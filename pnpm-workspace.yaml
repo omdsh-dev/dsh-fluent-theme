@@ -2,5 +2,6 @@
 allowBuilds:
   esbuild: false
 minimumReleaseAgeExclude:
-  - '@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-theme@0.3.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.3'
+  - '@deepseek-ai/dsh-client-ui-theme@0.3.0-rc.3'
+  - '@deepseek-ai/*'
