@@ -1,7 +1,7 @@
 import type { Feature } from './feature.ts';
 import type { HostModules } from './host/modules.ts';
 import { createStyleSheet } from './style.ts';
-import { actionSelector, ACTION_DISABLED, ACTION_EXCLUDED, ACTION_FIELDS } from './interaction.ts';
+import { actionSelector, ACTION_DISABLED, ACTION_EXCLUDED, ACTION_FIELDS, hostAnchorNames } from './interaction.ts';
 import { depression, forgetProjection, project, releaseEase, type Depression } from './press-geometry.ts';
 
 const MARKER = 'data-acrylic-press-motion';
@@ -40,8 +40,9 @@ interface Press {
   hostStyle: string;
   background: string;
 }
-const GEOMETRY = ['display','visibility','pointer-events','position','scale','rotate','translate','transform-origin','transform-box','zoom','overflow-x','overflow-y','clip-path','mask-image','contain','anchor-name', ...SIDES.map(side => `border-${side}-width`)];
-const geometry = (css: CSSStyleDeclaration) => GEOMETRY.map(name => css.getPropertyValue(name)).join(';');
+const GEOMETRY = ['display','visibility','pointer-events','position','scale','rotate','translate','transform-origin','transform-box','zoom','overflow-x','overflow-y','clip-path','mask-image','contain', ...SIDES.map(side => `border-${side}-width`)];
+const anchors = (css: CSSStyleDeclaration) => hostAnchorNames(css.getPropertyValue('anchor-name'));
+const geometry = (css: CSSStyleDeclaration) => [...GEOMETRY.map(name => css.getPropertyValue(name)), ...anchors(css)].join(';');
 const pseudoGeometry = (css: CSSStyleDeclaration) => ['content','position','display','pointer-events','z-index','top','right','bottom','left','width','height','transform-origin','background-image','background-color','border-width'].map(name => css.getPropertyValue(name)).join(';');
 const SHAPE_KEYS = ['transform','scale','rotate','translate','width','height','opacity'];
 // hidden/clip only clip; auto and scroll make a scroll container, still excluded.
@@ -110,7 +111,7 @@ export function createPressMotion(document: Document, window: View, modules: Hos
       || css.clipPath !== 'none' || css.maskImage !== 'none' || scrolls(css)
       || /paint|strict|content/.test(css.contain)
       || !['', '1', 'normal'].includes(css.getPropertyValue('zoom'))
-      || (css.getPropertyValue('anchor-name').trim() && css.getPropertyValue('anchor-name').trim() !== 'none')
+      || anchors(css).length
       || animated(target)
       || (css.transitionDuration.split(',').some(value => parseFloat(value) > 0)
         && css.transitionProperty.split(',').some(name => /^(all|scale|transform)$/.test(name.trim())))) return false;

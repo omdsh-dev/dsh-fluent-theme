@@ -1804,6 +1804,8 @@ var ACTION_TARGETS = [
 	"nav a[href],[role=\"navigation\"] a[href]",
 	"tr[data-trajectory-row-key][tabindex=\"0\"]"
 ].join(",");
+var REVEAL_ANCHOR = "--acrylic-reveal-";
+var hostAnchorNames = (value) => value.split(",").map((name) => name.trim()).filter((name) => name.startsWith("--") && !name.startsWith("--acrylic-reveal-"));
 function actionSelector(modules) {
 	const search = modules.select("searchResultRow");
 	return search ? `${ACTION_TARGETS},${search}` : ACTION_TARGETS;
@@ -1915,6 +1917,7 @@ var REVEAL_CSS = `
 [data-acrylic-reveal] { --reveal-rgb:255 255 255;position:fixed;pointer-events:none;z-index:var(--reveal-z,0);box-sizing:border-box;border:1px solid transparent;border-radius:var(--reveal-radius,2px);background:radial-gradient(72px circle at var(--reveal-x) var(--reveal-y),rgb(var(--reveal-rgb) / var(--reveal-surface)),transparent) padding-box; }
 [data-acrylic-reveal]::before { content:'';position:absolute;inset:-1px;border-radius:inherit;padding:1px;background:radial-gradient(80px circle at var(--reveal-x) var(--reveal-y),rgb(var(--reveal-rgb) / var(--reveal-border)),transparent);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude; }
 body:not([data-ds-dark-theme]) [data-acrylic-reveal] { --reveal-rgb:0 0 0; }
+html { overscroll-behavior-y:none !important; }
 ${PRESS_CSS}
 @media (prefers-reduced-motion:reduce),(forced-colors:active) { [data-acrylic-reveal]{display:none} }
 `;
@@ -1923,6 +1926,7 @@ function revealStrength(x, y, rect) {
 	const dy = Math.max(rect.top - y, 0, y - rect.bottom);
 	return Math.max(0, 1 - Math.hypot(dx, dy) / 64);
 }
+var transformed = (css) => css.transform !== "none" || css.translate !== "none" || css.scale !== "none" || css.rotate !== "none" || css.offsetPath !== "none";
 function createReveal(document, window, modules) {
 	const media = [
 		window.matchMedia("(prefers-reduced-motion: reduce)"),
@@ -1950,6 +1954,71 @@ function createReveal(document, window, modules) {
 	});
 	const overlays = /* @__PURE__ */ new Map();
 	const portals = /* @__PURE__ */ new Set();
+	const anchoring = window.CSS.supports("anchor-name", "--a") && window.CSS.supports("selector(:popover-open)");
+	const anchors = /* @__PURE__ */ new Map();
+	let serial = 0;
+	const inlineStyle = (element) => element instanceof window.HTMLElement || element instanceof window.SVGElement ? element.style : null;
+	function tag(target, computed) {
+		const known = anchors.get(target);
+		if (known) return known.name;
+		const style = inlineStyle(target);
+		if (!style) return null;
+		const inline = style.getPropertyValue("anchor-name"), priority = style.getPropertyPriority("anchor-name");
+		const name = `${REVEAL_ANCHOR}${++serial}`;
+		style.setProperty("anchor-name", [...hostAnchorNames(inline || computed), name].join(", "), priority);
+		anchors.set(target, {
+			name,
+			value: style.getPropertyValue("anchor-name"),
+			previous: hostAnchorNames(inline).join(", "),
+			priority
+		});
+		return name;
+	}
+	function untag(target) {
+		const anchor = anchors.get(target), style = inlineStyle(target);
+		anchors.delete(target);
+		if (!anchor || !style) return;
+		const current = style.getPropertyValue("anchor-name");
+		const next = current === anchor.value ? anchor.previous : hostAnchorNames(current).join(", ");
+		if (next) style.setProperty("anchor-name", next, current === anchor.value ? anchor.priority : style.getPropertyPriority("anchor-name"));
+		else style.removeProperty("anchor-name");
+	}
+	const STILL = "overscroll-behavior-y";
+	const stilled = /* @__PURE__ */ new Map();
+	function still(event) {
+		let outer = null;
+		for (let node = event.target instanceof window.Element ? event.target : null; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+			if (!(node instanceof window.HTMLElement)) continue;
+			if (stilled.has(node)) return;
+			if (/(auto|scroll)/.test(window.getComputedStyle(node).overflowY)) outer = node;
+		}
+		if (!outer) return;
+		stilled.set(outer, {
+			value: outer.style.getPropertyValue(STILL),
+			priority: outer.style.getPropertyPriority(STILL)
+		});
+		outer.style.setProperty(STILL, "none", "important");
+	}
+	function unstill() {
+		for (const [element, { value, priority }] of stilled) {
+			if (element.style.getPropertyValue(STILL) !== "none") continue;
+			if (value) element.style.setProperty(STILL, value, priority);
+			else element.style.removeProperty(STILL);
+		}
+		stilled.clear();
+	}
+	const scrollers = /* @__PURE__ */ new Map();
+	const scrolling = (target) => [...scrollers.keys()].some((scroller) => scroller !== target && scroller.contains(target));
+	function scrolled(event) {
+		const scroller = event.target;
+		if (!(scroller instanceof window.Node)) return;
+		window.clearTimeout(scrollers.get(scroller));
+		scrollers.set(scroller, window.setTimeout(() => {
+			scrollers.delete(scroller);
+			schedule();
+		}, 150));
+		schedule();
+	}
 	const portalSelector = `[${POPUP_ATTRIBUTE}],[role="tooltip"],[role="dialog"],[role="alertdialog"],[data-menu-material],[style*="--dsh-hover-preview-fade"]`;
 	const activeObserver = new window.MutationObserver(() => schedule());
 	const sizes = new window.ResizeObserver(() => schedule());
@@ -1988,7 +2057,10 @@ function createReveal(document, window, modules) {
 		cancelPress();
 		activeObserver.disconnect();
 		sizes.disconnect();
-		for (const node of overlays.values()) node.remove();
+		for (const [target, node] of overlays) {
+			node.remove();
+			untag(target);
+		}
 		overlays.clear();
 	}
 	function control(node) {
@@ -2063,6 +2135,7 @@ function createReveal(document, window, modules) {
 				const entry = {
 					clipsX,
 					clipsY,
+					moves: transformed(css),
 					opacity: Number(css.opacity),
 					z: css.zIndex === "auto" ? 0 : Number(css.zIndex),
 					context: css.zIndex !== "auto" || Number(css.opacity) < 1 || css.transform !== "none" || css.scale !== "none" || css.rotate !== "none" || css.translate !== "none" || css.filter !== "none" || css.backdropFilter !== "none" || css.isolation === "isolate" || /(paint|layout|strict|content)/.test(css.contain) || css.position === "fixed" || css.position === "sticky",
@@ -2087,9 +2160,12 @@ function createReveal(document, window, modules) {
 			const footprint = press?.target === target ? 212 : 84;
 			let left = Math.max(0, rect.left, x - footprint), top = Math.max(0, rect.top, y - footprint);
 			let right = Math.min(window.innerWidth, rect.right, x + footprint), bottom = Math.min(window.innerHeight, rect.bottom, y + footprint);
+			const projection = pressGeometry(target, rect);
+			let moved = !projection && transformed(computed);
 			for (let parent = target.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-				const { clipsX, clipsY, bounds, opacity: alpha, context, z: parentZ } = geometry(parent);
+				const { clipsX, clipsY, moves, bounds, opacity: alpha, context, z: parentZ } = geometry(parent);
 				opacity *= alpha;
+				moved ||= moves;
 				if (context) z = parentZ;
 				if (bounds && clipsX) {
 					left = Math.max(left, bounds.left);
@@ -2101,6 +2177,8 @@ function createReveal(document, window, modules) {
 				}
 			}
 			if (opacity < .99 || right <= left || bottom <= top) continue;
+			const anchored = anchoring && !moved && !target.closest(":modal,:popover-open") && inlineStyle(target) !== null;
+			if (!anchored && scrolling(target)) continue;
 			if (blockers.some((rect) => rect.width && rect.height && rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top)) continue;
 			const owns = (px, py) => {
 				const probe = document.elementFromPoint(px, py);
@@ -2117,7 +2195,6 @@ function createReveal(document, window, modules) {
 				[(left + right) / 2, (top + bottom) / 2]
 			].every(([px, py]) => owns(px, py))) continue;
 			if (computed.display === "inline" && target.getClientRects().length > 1) continue;
-			const projection = pressGeometry(target, rect);
 			const polygon = projection ? [
 				[left, top],
 				[right, top],
@@ -2136,7 +2213,9 @@ function createReveal(document, window, modules) {
 				hover: hit === target || target.contains(hit),
 				radius: computed.borderRadius,
 				projection,
-				clip: polygon ? `polygon(${polygon})` : `inset(${top - rect.top}px ${rect.right - right}px ${rect.bottom - bottom}px ${left - rect.left}px)`
+				clip: polygon ? `polygon(${polygon})` : `inset(${top - rect.top}px ${rect.right - right}px ${rect.bottom - bottom}px ${left - rect.left}px)`,
+				anchored,
+				anchorName: computed.getPropertyValue("anchor-name")
 			});
 		}
 		const active = new Set(rows.map((row) => row.target));
@@ -2145,8 +2224,9 @@ function createReveal(document, window, modules) {
 		for (const [target, node] of overlays) if (!active.has(target)) {
 			node.remove();
 			overlays.delete(target);
+			untag(target);
 		}
-		for (const { target, rect, strength, hover, borderOnly, radius, clip, z, projection } of rows) {
+		for (const { target, rect, strength, hover, borderOnly, radius, clip, z, projection, anchored, anchorName } of rows) {
 			let node = overlays.get(target);
 			if (!node) {
 				node = document.createElement("div");
@@ -2160,9 +2240,14 @@ function createReveal(document, window, modules) {
 				x: x - rect.left,
 				y: y - rect.top
 			};
+			if (!anchored) untag(target);
+			const anchor = anchored ? tag(target, anchorName) : null;
+			if (anchor && node.compareDocumentPosition(target) & window.Node.DOCUMENT_POSITION_FOLLOWING) document.body.append(node);
+			if (anchor) node.style.setProperty("position-anchor", anchor);
+			else node.style.removeProperty("position-anchor");
 			Object.assign(node.style, {
-				left: `${box.left}px`,
-				top: `${box.top}px`,
+				left: anchor ? `anchor(left, ${box.left}px)` : `${box.left}px`,
+				top: anchor ? `anchor(top, ${box.top}px)` : `${box.top}px`,
 				width: `${box.width}px`,
 				height: `${box.height}px`,
 				clipPath: clip,
@@ -2284,7 +2369,9 @@ function createReveal(document, window, modules) {
 		on(document, "lostpointercapture", lostCapture, true);
 		on(document, "keydown", clear, true);
 		on(document, "dragstart", clear, true);
-		on(document, "scroll", schedule, true);
+		on(document, "scroll", scrolled, true);
+		on(document, "pointerover", still, true);
+		on(document, "wheel", still, true);
 		on(document, "animationend", schedule, true);
 		on(document, "transitionend", schedule, true);
 		on(document, "visibilitychange", clear);
@@ -2310,6 +2397,9 @@ function createReveal(document, window, modules) {
 			portals.clear();
 			sheet.toggle(false);
 			clear();
+			for (const timer of scrollers.values()) window.clearTimeout(timer);
+			scrollers.clear();
+			unstill();
 		}
 	}
 	media.forEach((query) => query.addEventListener("change", reconcile));
@@ -2367,10 +2457,10 @@ var GEOMETRY = [
 	"clip-path",
 	"mask-image",
 	"contain",
-	"anchor-name",
 	...SIDES.map((side) => `border-${side}-width`)
 ];
-var geometry = (css) => GEOMETRY.map((name) => css.getPropertyValue(name)).join(";");
+var anchors = (css) => hostAnchorNames(css.getPropertyValue("anchor-name"));
+var geometry = (css) => [...GEOMETRY.map((name) => css.getPropertyValue(name)), ...anchors(css)].join(";");
 var pseudoGeometry = (css) => [
 	"content",
 	"position",
@@ -2458,7 +2548,7 @@ function createPressMotion(document, window, modules, refresh) {
 			"",
 			"1",
 			"normal"
-		].includes(css.getPropertyValue("zoom")) || css.getPropertyValue("anchor-name").trim() && css.getPropertyValue("anchor-name").trim() !== "none" || animated(target) || css.transitionDuration.split(",").some((value) => parseFloat(value) > 0) && css.transitionProperty.split(",").some((name) => /^(all|scale|transform)$/.test(name.trim()))) return false;
+		].includes(css.getPropertyValue("zoom")) || anchors(css).length || animated(target) || css.transitionDuration.split(",").some((value) => parseFloat(value) > 0) && css.transitionProperty.split(",").some((name) => /^(all|scale|transform)$/.test(name.trim()))) return false;
 		const pseudo = window.getComputedStyle(target, "::after");
 		if (pseudo.content !== "none" && pseudo.content !== "normal") return false;
 		return flatAncestors(target) && childrenSafe(target, css.position !== "static");

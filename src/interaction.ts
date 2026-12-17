@@ -16,6 +16,10 @@ export const ACTION_TARGETS = [
 export const ACTION_FIELDS = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[contenteditable]:not([contenteditable="false"])';
 export const ACTION_EXCLUDED = '[hidden],[inert],[aria-hidden="true"],[data-closing],[data-acrylic-ghost],[data-acrylic-reveal],[data-width-handle],[data-dockkit-divider],[data-dockkit-float-resize],.monaco-editor,.xterm';
 export const ACTION_DISABLED = ':disabled,[aria-disabled="true"],[aria-busy="true"],[data-unavailable]';
+// Reveal anchors each light to the control it lights (reveal.ts); those names
+// are not host popup anchors.
+export const REVEAL_ANCHOR = '--acrylic-reveal-';
+export const hostAnchorNames = (value: string): string[] => value.split(',').map(name => name.trim()).filter(name => name.startsWith('--') && !name.startsWith(REVEAL_ANCHOR));
 
 export function actionSelector(modules: HostModules): string {
   const search = modules.select('searchResultRow');

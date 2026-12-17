@@ -4,7 +4,7 @@ import { createStyleSheet } from './style.ts';
 import { COMPOSER_CARD, COMPOSER_INPUT } from './composer.ts';
 import type { HostModules } from './host/modules.ts';
 import { createPressLight, PRESS_CSS, PRESS_RADIUS, type PressLight } from './press.ts';
-import { ACTION_TARGETS, actionSelector } from './interaction.ts';
+import { ACTION_TARGETS, actionSelector, hostAnchorNames, REVEAL_ANCHOR } from './interaction.ts';
 import { insideProjection, pressGeometry } from './press-geometry.ts';
 
 // Resolve real controls at the pointer, not component names or whole DOM lists.
@@ -20,6 +20,7 @@ export const REVEAL_CSS = `
 [data-acrylic-reveal] { --reveal-rgb:255 255 255;position:fixed;pointer-events:none;z-index:var(--reveal-z,0);box-sizing:border-box;border:1px solid transparent;border-radius:var(--reveal-radius,2px);background:radial-gradient(72px circle at var(--reveal-x) var(--reveal-y),rgb(var(--reveal-rgb) / var(--reveal-surface)),transparent) padding-box; }
 [data-acrylic-reveal]::before { content:'';position:absolute;inset:-1px;border-radius:inherit;padding:1px;background:radial-gradient(80px circle at var(--reveal-x) var(--reveal-y),rgb(var(--reveal-rgb) / var(--reveal-border)),transparent);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude; }
 body:not([data-ds-dark-theme]) [data-acrylic-reveal] { --reveal-rgb:0 0 0; }
+html { overscroll-behavior-y:none !important; }
 ${PRESS_CSS}
 @media (prefers-reduced-motion:reduce),(forced-colors:active) { [data-acrylic-reveal]{display:none} }
 `;
@@ -32,8 +33,10 @@ export function revealStrength(x: number, y: number, rect: Box): number {
   return Math.max(0, 1 - Math.hypot(dx, dy) / 64);
 }
 
-interface Ancestor { clipsX: boolean; clipsY: boolean; opacity: number; z: number; context: boolean; bounds: DOMRect | null }
-interface Row { target: Element; rect: DOMRect; strength: number; borderOnly: boolean; z: number; hover: boolean; radius: string; clip: string; projection: ReturnType<typeof pressGeometry> }
+interface Ancestor { clipsX: boolean; clipsY: boolean; moves: boolean; opacity: number; z: number; context: boolean; bounds: DOMRect | null }
+interface Row { target: Element; rect: DOMRect; strength: number; borderOnly: boolean; z: number; hover: boolean; radius: string; clip: string; projection: ReturnType<typeof pressGeometry>; anchored: boolean; anchorName: string }
+interface Anchor { name: string; value: string; previous: string; priority: string }
+const transformed = (css: CSSStyleDeclaration) => css.transform !== 'none' || css.translate !== 'none' || css.scale !== 'none' || css.rotate !== 'none' || css.offsetPath !== 'none';
 
 /** Reveal is a Win10 feature with a refresh hook for popups that settle without pointer movement. */
 export interface Reveal extends Feature<boolean> {
@@ -66,6 +69,82 @@ export function createReveal(document: Document, window: Window & typeof globalT
   const unsubscribe = modules.subscribe(() => { resolve(); schedule(); });
   const overlays = new Map<Element, HTMLDivElement>();
   const portals = new Set<Element>();
+  // Win10 composites a light with its element: while content scrolls, borders
+  // slide through the light at the pointer. These lights are body-level boxes
+  // placed by script, and compositor scrolling runs frames ahead of script, so
+  // a light placed that way trails its border. Each light is anchored to its
+  // control instead (CSS anchor positioning): the compositor shifts it with the
+  // scroll offsets the control moves by, including through an anchored popup,
+  // in step with the border, and the next frame recentres it on the pointer.
+  // Anchors ignore transforms, so controls under a transform keep script
+  // placement. Host anchor names stay in the list.
+  const anchoring = window.CSS.supports('anchor-name', '--a') && window.CSS.supports('selector(:popover-open)');
+  const anchors = new Map<Element, Anchor>();
+  let serial = 0;
+  const inlineStyle = (element: Element) => element instanceof window.HTMLElement || element instanceof window.SVGElement ? element.style : null;
+  function tag(target: Element, computed: string): string | null {
+    const known = anchors.get(target);
+    if (known) return known.name;
+    const style = inlineStyle(target);
+    if (!style) return null;
+    const inline = style.getPropertyValue('anchor-name'), priority = style.getPropertyPriority('anchor-name');
+    const name = `${REVEAL_ANCHOR}${++serial}`;
+    style.setProperty('anchor-name', [...hostAnchorNames(inline || computed), name].join(', '), priority);
+    anchors.set(target, { name, value: style.getPropertyValue('anchor-name'), previous: hostAnchorNames(inline).join(', '), priority });
+    return name;
+  }
+  function untag(target: Element) {
+    const anchor = anchors.get(target), style = inlineStyle(target);
+    anchors.delete(target);
+    if (!anchor || !style) return;
+    // A host menu opening on this control may have replaced the list since;
+    // then remove only our name.
+    const current = style.getPropertyValue('anchor-name');
+    const next = current === anchor.value ? anchor.previous : hostAnchorNames(current).join(', ');
+    if (next) style.setProperty('anchor-name', next, current === anchor.value ? anchor.priority : style.getPropertyPriority('anchor-name'));
+    else style.removeProperty('anchor-name');
+  }
+  // Elastic overscroll (the macOS rubber band, on the root and in current
+  // Chrome on any scroller) slides content on the compositor without a scroll
+  // offset: no event, no new geometry, and anchors do not follow it. Fixed
+  // boxes even undo the root stretch while anchored popups take it. Win10 has
+  // no rubber band, so while Reveal runs it is off on the root (REVEAL_CSS)
+  // and on each outermost scroller the pointer enters. Nested scrollers keep
+  // theirs, since overscroll-behavior: none would also stop them chaining
+  // into the scroller around them.
+  const STILL = 'overscroll-behavior-y';
+  const stilled = new Map<HTMLElement, { value: string; priority: string }>();
+  function still(event: Event) {
+    let outer: HTMLElement | null = null;
+    for (let node = event.target instanceof window.Element ? event.target : null; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      if (!(node instanceof window.HTMLElement)) continue;
+      if (stilled.has(node)) return;
+      if (/(auto|scroll)/.test(window.getComputedStyle(node).overflowY)) outer = node;
+    }
+    if (!outer) return;
+    stilled.set(outer, { value: outer.style.getPropertyValue(STILL), priority: outer.style.getPropertyPriority(STILL) });
+    outer.style.setProperty(STILL, 'none', 'important');
+  }
+  function unstill() {
+    for (const [element, { value, priority }] of stilled) {
+      if (element.style.getPropertyValue(STILL) !== 'none') continue;
+      if (value) element.style.setProperty(STILL, value, priority); else element.style.removeProperty(STILL);
+    }
+    stilled.clear();
+  }
+  // Without anchoring (older browsers, top-layer dialogs that body-level boxes
+  // cannot anchor to, transformed controls), hide the light while its
+  // scroller moves and redraw once that scroller alone settles, so a
+  // streaming terminal never keeps other lights hidden.
+  const scrollers = new Map<Node, number>();
+  const scrolling = (target: Element) => [...scrollers.keys()].some(scroller => scroller !== target && scroller.contains(target));
+  function scrolled(event: Event) {
+    const scroller = event.target;
+    if (!(scroller instanceof window.Node)) return;
+    window.clearTimeout(scrollers.get(scroller));
+    scrollers.set(scroller, window.setTimeout(() => { scrollers.delete(scroller); schedule(); }, 150));
+    schedule();
+  }
   const portalSelector = `[${POPUP_ATTRIBUTE}],[role="tooltip"],[role="dialog"],[role="alertdialog"],[data-menu-material],[style*="--dsh-hover-preview-fade"]`;
   const activeObserver = new window.MutationObserver(() => schedule());
   const sizes = new window.ResizeObserver(() => schedule());
@@ -86,7 +165,7 @@ export function createReveal(document: Document, window: Window & typeof globalT
     if (frame) window.cancelAnimationFrame(frame);
     frame = 0; point = null; cancelPress();
     activeObserver.disconnect(); sizes.disconnect();
-    for (const node of overlays.values()) node.remove();
+    for (const [target, node] of overlays) { node.remove(); untag(target); }
     overlays.clear();
   }
   function control(node: Element | null): Element | null {
@@ -161,7 +240,7 @@ export function createReveal(document: Document, window: Window & typeof globalT
         const css = window.getComputedStyle(element);
         const clipsX = /(auto|scroll|hidden|clip)/.test(css.overflowX);
         const clipsY = /(auto|scroll|hidden|clip)/.test(css.overflowY);
-        const entry: Ancestor = { clipsX, clipsY, opacity: Number(css.opacity), z: css.zIndex === 'auto' ? 0 : Number(css.zIndex), context: css.zIndex !== 'auto' || Number(css.opacity) < 1 || css.transform !== 'none' || css.scale !== 'none' || css.rotate !== 'none' || css.translate !== 'none' || css.filter !== 'none' || css.backdropFilter !== 'none' || css.isolation === 'isolate' || /(paint|layout|strict|content)/.test(css.contain) || css.position === 'fixed' || css.position === 'sticky', bounds: clipsX || clipsY ? element.getBoundingClientRect() : null };
+        const entry: Ancestor = { clipsX, clipsY, moves: transformed(css), opacity: Number(css.opacity), z: css.zIndex === 'auto' ? 0 : Number(css.zIndex), context: css.zIndex !== 'auto' || Number(css.opacity) < 1 || css.transform !== 'none' || css.scale !== 'none' || css.rotate !== 'none' || css.translate !== 'none' || css.filter !== 'none' || css.backdropFilter !== 'none' || css.isolation === 'isolate' || /(paint|layout|strict|content)/.test(css.contain) || css.position === 'fixed' || css.position === 'sticky', bounds: clipsX || clipsY ? element.getBoundingClientRect() : null };
         ancestors.set(element, entry);
         return entry;
       }
@@ -182,14 +261,19 @@ export function createReveal(document: Document, window: Window & typeof globalT
       const footprint = press?.target === target ? PRESS_RADIUS + 2 : 84;
       let left = Math.max(0, rect.left, x - footprint), top = Math.max(0, rect.top, y - footprint);
       let right = Math.min(window.innerWidth, rect.right, x + footprint), bottom = Math.min(window.innerHeight, rect.bottom, y + footprint);
+      const projection = pressGeometry(target, rect);
+      let moved = !projection && transformed(computed);
       for (let parent = target.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-        const { clipsX, clipsY, bounds, opacity: alpha, context, z: parentZ } = geometry(parent);
+        const { clipsX, clipsY, moves, bounds, opacity: alpha, context, z: parentZ } = geometry(parent);
         opacity *= alpha;
+        moved ||= moves;
         if (context) z = parentZ;
         if (bounds && clipsX) { left = Math.max(left, bounds.left); right = Math.min(right, bounds.right); }
         if (bounds && clipsY) { top = Math.max(top, bounds.top); bottom = Math.min(bottom, bounds.bottom); }
       }
       if (opacity < .99 || right <= left || bottom <= top) continue;
+      const anchored = anchoring && !moved && !target.closest(':modal,:popover-open') && inlineStyle(target) !== null;
+      if (!anchored && scrolling(target)) continue;
       if (blockers.some(rect => rect.width && rect.height && rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top)) continue;
       const owns = (px: number, py: number) => {
         const probe = document.elementFromPoint(px, py);
@@ -203,25 +287,32 @@ export function createReveal(document: Document, window: Window & typeof globalT
       // Multiline inline file links are real buttons too; their union box may
       // cover unrelated prose. Keep the host's underline rather than light it.
       if (computed.display === 'inline' && target.getClientRects().length > 1) continue;
-      const projection = pressGeometry(target, rect);
       // Perspective turns a rectangle into a quadrilateral. Map viewport clip
       // corners back through the same homography instead of outlining its AABB.
       const polygon = projection ? [[left,top],[right,top],[right,bottom],[left,bottom]].map(([px = 0,py = 0]) => {
         const local = projection.local(px, py); return `${local.x}px ${local.y}px`;
       }).join(',') : null;
-      rows.push({ target, rect, strength, borderOnly: borderOnly(target), z, hover: hit === target || target.contains(hit), radius: computed.borderRadius, projection, clip: polygon ? `polygon(${polygon})` : `inset(${top - rect.top}px ${rect.right - right}px ${rect.bottom - bottom}px ${left - rect.left}px)` });
+      rows.push({ target, rect, strength, borderOnly: borderOnly(target), z, hover: hit === target || target.contains(hit), radius: computed.borderRadius, projection, clip: polygon ? `polygon(${polygon})` : `inset(${top - rect.top}px ${rect.right - right}px ${rect.bottom - bottom}px ${left - rect.left}px)`, anchored, anchorName: computed.getPropertyValue('anchor-name') });
     }
-    // Batch geometry reads above, then overlay writes. No host style mutation.
+    // Batch geometry reads above, then overlay writes. The only host style
+    // written is the anchor name, and only when a light comes or goes.
     const active = new Set(rows.map(row => row.target));
     if (press && !active.has(press.target)) cancelPress();
     const changed = active.size !== overlays.size || [...active].some(target => !overlays.has(target));
-    for (const [target, node] of overlays) if (!active.has(target)) { node.remove(); overlays.delete(target); }
-    for (const { target, rect, strength, hover, borderOnly, radius, clip, z, projection } of rows) {
+    for (const [target, node] of overlays) if (!active.has(target)) { node.remove(); overlays.delete(target); untag(target); }
+    for (const { target, rect, strength, hover, borderOnly, radius, clip, z, projection, anchored, anchorName } of rows) {
       let node = overlays.get(target);
       if (!node) { node = document.createElement('div'); node.setAttribute('data-acrylic-reveal', ''); node.setAttribute('aria-hidden', 'true'); document.body.append(node); overlays.set(target, node); }
       const box = projection ?? rect;
       const local = projection?.local(x, y) ?? { x: x - rect.left, y: y - rect.top };
-      Object.assign(node.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px`, clipPath: clip, transform: projection?.transform ?? 'none', transformOrigin: '50% 50%' });
+      if (!anchored) untag(target);
+      const anchor = anchored ? tag(target, anchorName) : null;
+      // An anchor must be laid out before its light: stay after popups that
+      // portal in later. Anchor offsets ignore transforms, like the layout box
+      // the press projection recovers; the fallback is that same box.
+      if (anchor && node.compareDocumentPosition(target) & window.Node.DOCUMENT_POSITION_FOLLOWING) document.body.append(node);
+      if (anchor) node.style.setProperty('position-anchor', anchor); else node.style.removeProperty('position-anchor');
+      Object.assign(node.style, { left: anchor ? `anchor(left, ${box.left}px)` : `${box.left}px`, top: anchor ? `anchor(top, ${box.top}px)` : `${box.top}px`, width: `${box.width}px`, height: `${box.height}px`, clipPath: clip, transform: projection?.transform ?? 'none', transformOrigin: '50% 50%' });
       node.style.setProperty('--reveal-z', String(z));
       node.style.setProperty('--reveal-radius', radius);
       node.style.setProperty('--reveal-x', `${local.x}px`);
@@ -314,7 +405,9 @@ export function createReveal(document: Document, window: Window & typeof globalT
     on(document, 'lostpointercapture', lostCapture as EventListener, true);
     on(document, 'keydown', clear, true);
     on(document, 'dragstart', clear, true);
-    on(document, 'scroll', schedule, true);
+    on(document, 'scroll', scrolled, true);
+    on(document, 'pointerover', still, true);
+    on(document, 'wheel', still, true);
     // Refresh once when an entering surface settles; never track its frames.
     on(document, 'animationend', schedule, true);
     on(document, 'transitionend', schedule, true);
@@ -327,7 +420,11 @@ export function createReveal(document: Document, window: Window & typeof globalT
       // cards also reuse a hidden wrapper). Observe insertion and visibility,
       // not style: our own per-frame light writes must not schedule more frames.
       observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden', 'role', POPUP_ATTRIBUTE] });
-    } else { observer.disconnect(); portals.clear(); sheet.toggle(false); clear(); }
+    } else {
+      observer.disconnect(); portals.clear(); sheet.toggle(false); clear();
+      for (const timer of scrollers.values()) window.clearTimeout(timer);
+      scrollers.clear(); unstill();
+    }
   }
   media.forEach(query => query.addEventListener('change', reconcile));
   return {
