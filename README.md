@@ -94,7 +94,7 @@ Open **Settings → Win10 Fluent Theme**:
 | --- | --- |
 | **Wallpaper & Acrylic** | Choose a local PNG / JPEG / WebP (max 20 MiB), pick fit mode, and tune blur, tint, and noise. Stored locally and synced across same-origin windows. |
 | **Win10 styling** | Sharp corners, translucent code blocks, acrylic composer backing, 3D press feedback, and smooth sidebar motion. |
-| **Hover and press lighting** | Toggle pointer-tracking Reveal border/surface light and press glow. |
+| **Hover and press lighting** | Toggle pointer-tracking Reveal border/surface light and press glow. While it is on, lights stay on their borders as content scrolls, and vertical rubber-band overscroll is off, as on Windows 10. |
 | **Hide changed-file hover previews** | Independent preference under **Preferences** (on by default). Turn off to restore DSH's diff HoverCards. |
 
 <details>
