@@ -63,6 +63,14 @@ body[data-acrylic-fluent] :is([role="treeitem"][data-row-key]${searchRows ? `, $
   outline: 1px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -1px;
 }
+/* Collapsing a sidebar workspace/folder shrinks listArea at once while
+   AnimatedRows glides remaining rows up from translate(0, +dy) inside an
+   overflow:visible tree, flashing the vertical scrollbar for 200ms. Clip
+   vertical overflow at the tree's natural height; overflow-x stays visible for
+   the 4px leading drop chevrons. */
+body[data-acrylic-fluent] [data-sidebar-scrollport] [role="tree"] {
+  overflow-y: clip;
+}
 @media (forced-colors: active) {
   body[data-acrylic-fluent] ${COMPOSER_CARD}:has(${COMPOSER_INPUT}:focus) { outline-color: Highlight; }
 }

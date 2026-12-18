@@ -25,7 +25,18 @@ export function project(window: Window & typeof globalThis, target: HTMLElement,
   // Keep the exact planar perspective mapping, with z=0 on the resulting
   // surface. Its inverse also works for a pseudo in a flattened CSS subtree,
   // without preserve-3d changing host descendants' stacking/clipping behavior.
-  const matrix = new window.DOMMatrix([m.m11,m.m12,0,m.m14, m.m21,m.m22,0,m.m24, 0,0,1,0, 0,0,0,1]);
+  const raw = new window.DOMMatrix([m.m11,m.m12,0,m.m14, m.m21,m.m22,0,m.m24, 0,0,1,0, 0,0,0,1]);
+  // Pin the unpressed edge inside the resting box so perspective never pushes a
+  // corner into +Z past [0, width] x [0, height] or triggers an auto scrollbar.
+  const halfW = width / 2, halfH = height / 2, limit = 1 - .002 * Math.min(1, Math.max(0, amount));
+  let fit = limit;
+  if (amount > 0 && halfW > 0 && halfH > 0) {
+    for (const [cx, cy] of [[-halfW, -halfH], [halfW, -halfH], [halfW, halfH], [-halfW, halfH]] as const) {
+      const p = raw.transformPoint({ x: cx, y: cy });
+      fit = Math.max(fit, Math.abs(p.x / p.w) / halfW, Math.abs(p.y / p.w) / halfH);
+    }
+  }
+  const matrix = fit > limit ? new window.DOMMatrix().scale(limit / fit).multiply(raw) : raw;
   const projection = { width, height, matrix, inverse: matrix.inverse(), transform: matrix.toString() };
   projections.set(target, projection);
   return projection;

@@ -139,6 +139,38 @@ export function createPressMotion(document: Document, window: View, modules: Hos
     forgetProjection(target);
     return hit !== null && target.contains(hit);
   }
+  // Even with the control's own quad bounded to its layout box, the inverse-
+  // transformed ::after hit-area pseudo forms a larger local trapezoid whose
+  // AABB overflows when re-projected, popping out auto scrollbars on menus and
+  // lists. Omit ::after near a scrollable edge and gate on keepsPointer().
+  function nearScrollEdge(target: HTMLElement, css: CSSStyleDeclaration, rect: DOMRect): boolean {
+    if (css.position === 'fixed') return false;
+    let liveX = true, liveY = true;
+    const margin = 24;
+    for (let parent = target.parentElement; parent && parent !== document.body && (liveX || liveY); parent = parent.parentElement) {
+      const pCss = window.getComputedStyle(parent);
+      const ox = pCss.overflowX, oy = pCss.overflowY;
+      const scrollX = liveX && (ox === 'auto' || ox === 'scroll');
+      const scrollY = liveY && (oy === 'auto' || oy === 'scroll');
+      if (scrollX || scrollY) {
+        const bounds = parent.getBoundingClientRect();
+        if (scrollX) {
+          const left = bounds.left + (parseFloat(pCss.borderLeftWidth) || 0) + (parseFloat(pCss.paddingLeft) || 0);
+          const right = bounds.right - (parseFloat(pCss.borderRightWidth) || 0) - (parseFloat(pCss.paddingRight) || 0);
+          if (rect.left - left < margin || right - rect.right < margin) return true;
+        }
+        if (scrollY) {
+          const top = bounds.top + (parseFloat(pCss.borderTopWidth) || 0) + (parseFloat(pCss.paddingTop) || 0);
+          const bottom = bounds.bottom - (parseFloat(pCss.borderBottomWidth) || 0) - (parseFloat(pCss.paddingBottom) || 0);
+          if (rect.top - top < margin || bottom - rect.bottom < margin) return true;
+        }
+      }
+      if (ox !== 'visible') liveX = false;
+      if (oy !== 'visible') liveY = false;
+      if (pCss.position === 'fixed') break;
+    }
+    return false;
+  }
   function own(current: Press, name: string, value: string, priority = '') {
     const style = current.target.style;
     if (!current.saved.has(name)) current.saved.set(name, [style.getPropertyValue(name), style.getPropertyPriority(name)]);
@@ -173,7 +205,7 @@ export function createPressMotion(document: Document, window: View, modules: Hos
     if (current.geometric) {
       const projection = project(window, current.target, current.width, current.height, current.pose, amount);
       own(current, 'transform', projection.transform, 'important');
-      own(current, INVERSE, projection.inverse.toString());
+      if (current.target.getAttribute(MARKER) !== 'clip') own(current, INVERSE, projection.inverse.toString());
     } else {
       // Scroll containers, stretched-hit, table and already transformed
       // controls, and clipped ones whose tilt would leave the pressed point,
@@ -217,9 +249,9 @@ export function createPressMotion(document: Document, window: View, modules: Hos
     const u = 'pointerId' in input ? (input.x - rect.left) / rect.width : .5;
     const v = 'pointerId' in input ? (input.y - rect.top) / rect.height : .5;
     const pose = depression(rect.width, rect.height, u, v);
-    const clipped = clips(css);
-    const geometric = !reduced.matches && canTransform(target, css)
-      && (!clipped || keepsPointer(target, input, pose, rect.width, rect.height));
+    const canTilt = !reduced.matches && canTransform(target, css);
+    const clipped = clips(css) || (canTilt && nearScrollEdge(target, css, rect));
+    const geometric = canTilt && (!clipped || keepsPointer(target, input, pose, rect.width, rect.height));
     const borders = SIDES.map(side => css.getPropertyValue(`border-${side}-width`));
     const position = css.position;
     const current: Press = { target, input, held: true, geometric, drag: Boolean(target.closest('[draggable="true"],[data-dockkit-tab]')), width: rect.width, height: rect.height, pose, amount: 0, releasedAt: 0, saved: new Map(), owned: new Map(), geometry: '', pseudo: '', hostStyle: '', background: css.backgroundImage };
@@ -227,7 +259,7 @@ export function createPressMotion(document: Document, window: View, modules: Hos
     if (geometric) {
       own(current, 'transform-origin', '50% 50%', 'important');
       own(current, 'transform-box', 'border-box', 'important');
-      SIDES.forEach((side, index) => own(current, `--acrylic-press-${side}`, `-${borders[index]}`));
+      if (!clipped) SIDES.forEach((side, index) => own(current, `--acrylic-press-${side}`, `-${borders[index]}`));
       target.setAttribute(MARKER, clipped ? 'clip' : position === 'static' ? 'static' : '');
       paint(current, 0);
       if (!clipped && position === 'static' && window.getComputedStyle(target).position !== 'relative') return clear();

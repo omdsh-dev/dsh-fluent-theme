@@ -870,6 +870,14 @@ body[data-acrylic-fluent] :is([role="treeitem"][data-row-key]${searchRows ? `, $
   outline: 1px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -1px;
 }
+/* Collapsing a sidebar workspace/folder shrinks listArea at once while
+   AnimatedRows glides remaining rows up from translate(0, +dy) inside an
+   overflow:visible tree, flashing the vertical scrollbar for 200ms. Clip
+   vertical overflow at the tree's natural height; overflow-x stays visible for
+   the 4px leading drop chevrons. */
+body[data-acrylic-fluent] [data-sidebar-scrollport] [role="tree"] {
+  overflow-y: clip;
+}
 @media (forced-colors: active) {
   body[data-acrylic-fluent] ${COMPOSER_CARD}:has(${COMPOSER_INPUT}:focus) { outline-color: Highlight; }
 }
@@ -1858,7 +1866,7 @@ function project(window, target, width, height, pose, amount) {
 	camera.m34 = -1 / 999;
 	const rotation = new window.DOMMatrix().rotate(pose.x * amount, pose.y * amount).scale(1 + (pose.scale - 1) * amount);
 	const m = camera.multiply(rotation);
-	const matrix = new window.DOMMatrix([
+	const raw = new window.DOMMatrix([
 		m.m11,
 		m.m12,
 		0,
@@ -1876,6 +1884,21 @@ function project(window, target, width, height, pose, amount) {
 		0,
 		1
 	]);
+	const halfW = width / 2, halfH = height / 2, limit = 1 - .002 * Math.min(1, Math.max(0, amount));
+	let fit = limit;
+	if (amount > 0 && halfW > 0 && halfH > 0) for (const [cx, cy] of [
+		[-halfW, -halfH],
+		[halfW, -halfH],
+		[halfW, halfH],
+		[-halfW, halfH]
+	]) {
+		const p = raw.transformPoint({
+			x: cx,
+			y: cy
+		});
+		fit = Math.max(fit, Math.abs(p.x / p.w) / halfW, Math.abs(p.y / p.w) / halfH);
+	}
+	const matrix = fit > limit ? new window.DOMMatrix().scale(limit / fit).multiply(raw) : raw;
 	const projection = {
 		width,
 		height,
@@ -2598,6 +2621,34 @@ function createPressMotion(document, window, modules, refresh) {
 		forgetProjection(target);
 		return hit !== null && target.contains(hit);
 	}
+	function nearScrollEdge(target, css, rect) {
+		if (css.position === "fixed") return false;
+		let liveX = true, liveY = true;
+		const margin = 24;
+		for (let parent = target.parentElement; parent && parent !== document.body && (liveX || liveY); parent = parent.parentElement) {
+			const pCss = window.getComputedStyle(parent);
+			const ox = pCss.overflowX, oy = pCss.overflowY;
+			const scrollX = liveX && (ox === "auto" || ox === "scroll");
+			const scrollY = liveY && (oy === "auto" || oy === "scroll");
+			if (scrollX || scrollY) {
+				const bounds = parent.getBoundingClientRect();
+				if (scrollX) {
+					const left = bounds.left + (parseFloat(pCss.borderLeftWidth) || 0) + (parseFloat(pCss.paddingLeft) || 0);
+					const right = bounds.right - (parseFloat(pCss.borderRightWidth) || 0) - (parseFloat(pCss.paddingRight) || 0);
+					if (rect.left - left < margin || right - rect.right < margin) return true;
+				}
+				if (scrollY) {
+					const top = bounds.top + (parseFloat(pCss.borderTopWidth) || 0) + (parseFloat(pCss.paddingTop) || 0);
+					const bottom = bounds.bottom - (parseFloat(pCss.borderBottomWidth) || 0) - (parseFloat(pCss.paddingBottom) || 0);
+					if (rect.top - top < margin || bottom - rect.bottom < margin) return true;
+				}
+			}
+			if (ox !== "visible") liveX = false;
+			if (oy !== "visible") liveY = false;
+			if (pCss.position === "fixed") break;
+		}
+		return false;
+	}
 	function own(current, name, value, priority = "") {
 		const style = current.target.style;
 		if (!current.saved.has(name)) current.saved.set(name, [style.getPropertyValue(name), style.getPropertyPriority(name)]);
@@ -2636,7 +2687,7 @@ function createPressMotion(document, window, modules, refresh) {
 		if (current.geometric) {
 			const projection = project(window, current.target, current.width, current.height, current.pose, amount);
 			own(current, "transform", projection.transform, "important");
-			own(current, INVERSE, projection.inverse.toString());
+			if (current.target.getAttribute(MARKER) !== "clip") own(current, INVERSE, projection.inverse.toString());
 		} else {
 			const tint = `color-mix(in srgb,var(--dsw-alias-interactive-bg-active) ${Math.round(amount * 100)}%,transparent)`;
 			own(current, "background-image", `linear-gradient(${tint},${tint}),${current.background}`, "important");
@@ -2675,8 +2726,9 @@ function createPressMotion(document, window, modules, refresh) {
 		const u = "pointerId" in input ? (input.x - rect.left) / rect.width : .5;
 		const v = "pointerId" in input ? (input.y - rect.top) / rect.height : .5;
 		const pose = depression(rect.width, rect.height, u, v);
-		const clipped = clips(css);
-		const geometric = !reduced.matches && canTransform(target, css) && (!clipped || keepsPointer(target, input, pose, rect.width, rect.height));
+		const canTilt = !reduced.matches && canTransform(target, css);
+		const clipped = clips(css) || canTilt && nearScrollEdge(target, css, rect);
+		const geometric = canTilt && (!clipped || keepsPointer(target, input, pose, rect.width, rect.height));
 		const borders = SIDES.map((side) => css.getPropertyValue(`border-${side}-width`));
 		const position = css.position;
 		const current = {
@@ -2701,7 +2753,7 @@ function createPressMotion(document, window, modules, refresh) {
 		if (geometric) {
 			own(current, "transform-origin", "50% 50%", "important");
 			own(current, "transform-box", "border-box", "important");
-			SIDES.forEach((side, index) => own(current, `--acrylic-press-${side}`, `-${borders[index]}`));
+			if (!clipped) SIDES.forEach((side, index) => own(current, `--acrylic-press-${side}`, `-${borders[index]}`));
 			target.setAttribute(MARKER, clipped ? "clip" : position === "static" ? "static" : "");
 			paint(current, 0);
 			if (!clipped && position === "static" && window.getComputedStyle(target).position !== "relative") return clear();

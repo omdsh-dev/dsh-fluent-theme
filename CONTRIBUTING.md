@@ -35,13 +35,13 @@ pnpm pack
 
 - **应用内亚克力（输入区与底部信息栏）**：壁纸模式清空宿主底色后，原本用于遮挡滚动正文的 36px 渐变失效；改为从输入框顶边延伸至对话栏底边的等宽应用内亚克力（不覆盖上方待办面板），不支持背景模糊时回退为接近不透明的同色底。参考微软 [Acrylic 材质规范](https://learn.microsoft.com/en-us/windows/apps/design/style/acrylic)。
 - **Reveal 光效**：参考 WinUI 2 [RevealHoverLight.cpp](https://github.com/microsoft/microsoft-ui-xaml/blob/17bf1fc470bae72749998f2350cf19c9534da3f7/dev/Lights/RevealHoverLight.cpp)，采用 66ms 点亮、200/266ms 快速淡出及 1000/1500ms 慢速淡出。用户消息、侧边聊天、代码块、输入卡片与待办卡片仅显示边缘光；按钮、菜单项与行内代码胶囊显示表面光、边缘光及独立按压光。光效挂在 `body` 上、由主线程定位，滚动却由合成线程先行，单靠脚本定位的光效会落在边框后面。所以被照亮的控件会临时加上 `--acrylic-reveal-*` 锚点名（保留宿主已有的锚点名），光效用 CSS 锚点定位挂在它上面，合成线程滚动时连同边框一起移动（经由锚定弹层也一样），下一帧再把光心对回指针。锚点定位忽略 transform，带 transform 的控件及其后代仍由脚本定位。macOS 的弹性回弹不改变滚动偏移，没有事件也不改变几何，锚点跟不上，固定定位的光效还会抵消根节点的回弹；Win10 本来没有回弹，所以 Reveal 开启时关闭根节点和指针进入的最外层滚动容器的纵向回弹（`overscroll-behavior-y: none`），嵌套滚动容器保留原样，以免切断滚动链。不支持锚点定位的浏览器、顶层弹窗和带 transform 的控件，改为滚动时隐藏该容器内的光效，停下 150ms 后再重绘。减少动态效果、高对比度或减少透明度模式下关闭。
-- **实体按压反馈与控件覆盖**：参考 [ThemeAnimations.cpp](https://github.com/microsoft/microsoft-ui-xaml/blob/4a5d99f46230f25599a190b12d34ccb7daaeaaa8/dxaml/xcp/dxaml/lib/ThemeAnimations.cpp#L239-L391) 与 [PointerAnimationUsingKeyFrames.cpp](https://github.com/microsoft/microsoft-ui-xaml/blob/4a5d99f46230f25599a190b12d34ccb7daaeaaa8/dxaml/xcp/core/animation/PointerAnimationUsingKeyFrames.cpp#L202-L306)，沿用尺寸曲线、10ms 按下延迟、松手 150ms 保持与 200ms 恢复（`cubic-bezier(.1,.25,.75,.9)`），CSS 透视取 999px 近似，中心缩放 97% 过渡至边角 100%。按操作语义分层处理：
+- **实体按压反馈与控件覆盖**：参考 [ThemeAnimations.cpp](https://github.com/microsoft/microsoft-ui-xaml/blob/4a5d99f46230f25599a190b12d34ccb7daaeaaa8/dxaml/xcp/dxaml/lib/ThemeAnimations.cpp#L239-L391) 与 [PointerAnimationUsingKeyFrames.cpp](https://github.com/microsoft/microsoft-ui-xaml/blob/4a5d99f46230f25599a190b12d34ccb7daaeaaa8/dxaml/xcp/core/animation/PointerAnimationUsingKeyFrames.cpp#L202-L306)，沿用尺寸曲线、10ms 按下延迟、松手 150ms 保持与 200ms 恢复（`cubic-bezier(.1,.25,.75,.9)`），CSS 透视取 999px 近似，中心缩放 97% 过渡至边角 100%，并将投影四角约束在静止布局盒内以免朝镜头一侧越界。按操作语义分层处理：
   - 普通按钮、工具栏图标、个人菜单、确认卡片选项、侧栏会话/项目行、搜索结果、子任务树行：适合变换时启用方向性倾斜，行内按钮优先且不联动父行。
   - 会话拖拽行、Dock 标签：移动超过每轴 4px 或开始拖拽时立即清理形变。
-  - `overflow: hidden` 按钮先试算最大形变防止边缘点按漏出；带弹出层或展开语义的触发器在宿主点击定位前恢复几何。
+  - `overflow: hidden` 按钮及靠近滚动容器可滚动轴边缘的控件（如菜单项、列表首尾行）不挂载逆变换热区伪元素，先试算最大形变防止边缘点按漏出或撑出临时滚动条；带弹出层或展开语义的触发器在宿主点击定位前恢复几何。
   - 轨迹表行、市场卡片扩展热区、滚动容器、固定定位后代等结构仅补瞬时按压底色；消息正文、输入框、编辑器、拖拽空白区和尺寸手柄不加形变。
   - 宿主 outline、toolbar 与 primary 按钮补齐原生 `:active` 按压底色（与光效、减少动态效果独立）；ghost 沿用宿主配色。
-- **侧栏开合重放与正文定宽**：0.2.2+ 宿主在同次 React 提交中更新栏宽与 `data-animating`；开启 Win10 风格后插件按宿主声明的时长和缓动重放过渡，并在过渡开始前将对话正文锁定为最终栏宽，避免长对话逐帧重排折行，结束后交还宿主值。拖动分隔条、窗口缩放、全屏/瞬时切换及减少动态模式下不重放。右侧栏带动画收起时沿用壁纸淡色，非动画收起盖住对话时维持亚克力底。
+- **侧栏开合重放、行收起裁剪与正文定宽**：0.2.2+ 宿主在同次 React 提交中更新栏宽与 `data-animating`；开启 Win10 风格后插件按宿主声明的时长和缓动重放过渡，并在过渡开始前将对话正文锁定为最终栏宽，避免长对话逐帧重排折行，结束后交还宿主值。拖动分隔条、窗口缩放、全屏/瞬时切换及减少动态模式下不重放。右侧栏带动画收起时沿用壁纸淡色，非动画收起盖住对话时维持亚克力底。侧栏会话树（`[data-sidebar-scrollport] [role="tree"]`）按自然高度裁剪纵向溢出（保留横向可见以容纳拖拽插入角标），防止折叠工作区或文件夹时下方行的上移位移动画短暂撑出右侧滚动条。
 - **兼容性结构依赖**：依赖 DSH 0.2.2-rc.1 起引入的 HoverCard portal 包裹层、右键菜单阶段属性与窄屏侧栏抽屉。右键菜单保留宿主自身退出动画，避免叠加闪烁。
 
 ## 发布前验收
