@@ -47,27 +47,35 @@ export function createFrameMotion(document: Document, window: View): Feature<boo
   let enabled = false;
   let frame: HTMLElement | null = null;
   let replay: Animation | null = null;
-  // Bodies holding their final width, with the inline value each had before.
-  let pinned: (readonly [body: HTMLElement, value: string, priority: string])[] = [];
+  // Bodies holding their final width; `hostOwned` marks DSH 0.2.3+ hosts where
+  // ConversationWidthControls writes COLUMN_WIDTH directly on the body via a
+  // ResizeObserver (earlier hosts wrote it on parentElement).
+  let pinned: (readonly [body: HTMLElement, hostOwned: boolean, priority: string])[] = [];
 
   function release() {
-    for (const [body, value, priority] of pinned) {
-      if (value) body.style.setProperty(COLUMN_WIDTH, value, priority);
-      else body.style.removeProperty(COLUMN_WIDTH);
+    for (const [body, hostOwned, priority] of pinned) {
+      if (hostOwned) {
+        if (body.isConnected && body.offsetWidth > 0) body.style.setProperty(COLUMN_WIDTH, `${body.offsetWidth}px`, priority);
+        else body.style.removeProperty(COLUMN_WIDTH);
+      } else {
+        body.style.removeProperty(COLUMN_WIDTH);
+      }
     }
     pinned = [];
   }
   function stop() { replay?.cancel(); replay = null; release(); }
   // Called at the new columns before the replay starts: the reads share one
-  // forced layout of the final state, then the writes follow.
+  // forced layout of the final state, then the writes follow with !important so
+  // the host ResizeObserver on the same element cannot overwrite them mid-flight.
   function pin(target: HTMLElement) {
     const widths: (readonly [HTMLElement, number])[] = [];
     for (const body of target.querySelectorAll(BODY)) {
       if (body instanceof window.HTMLElement && body.offsetWidth) widths.push([body, body.offsetWidth]);
     }
     for (const [body, width] of widths) {
-      pinned.push([body, body.style.getPropertyValue(COLUMN_WIDTH), body.style.getPropertyPriority(COLUMN_WIDTH)]);
-      body.style.setProperty(COLUMN_WIDTH, `${width}px`);
+      const hadInline = body.style.getPropertyValue(COLUMN_WIDTH) !== '';
+      pinned.push([body, hadInline, hadInline ? body.style.getPropertyPriority(COLUMN_WIDTH) : '']);
+      body.style.setProperty(COLUMN_WIDTH, `${width}px`, 'important');
     }
   }
   function acquire(): boolean {

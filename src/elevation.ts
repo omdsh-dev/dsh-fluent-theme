@@ -38,8 +38,10 @@ const ELEVATIONS = {
   '--dsw-elevation-prominent': 16, // menus, pickers
 } as const satisfies Partial<Record<keyof TokenOverrides, Depth>>;
 // Window-like surfaces share --dsw-elevation-prominent with menus and float
-// highest: modal dialogs and floating dock panes.
-const WINDOWS = ':is(body > [role="presentation"] > [role="dialog"][aria-modal="true"], [data-dockkit-float])';
+// highest: modal dialogs (portaled to body or a DocumentPortal layer) and
+// floating dock panes.
+const PORTAL_ROOT = ':is(body, body > [data-document-portal])';
+const WINDOWS = `:is(${PORTAL_ROOT} > [role="presentation"] > [role="dialog"][aria-modal="true"], ${PORTAL_ROOT} > [role="dialog"][aria-modal="true"], [data-dockkit-float])`;
 
 const declare = (scheme: keyof ThemeModes, entries: [string, Depth][]) =>
   entries.map(([name, level]) => `${name}: var(--dsw-elevation-stroke), ${DEPTH[level][scheme]};`).join(' ');

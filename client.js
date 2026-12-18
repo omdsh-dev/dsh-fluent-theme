@@ -771,7 +771,8 @@ var ELEVATIONS = {
 	"--dsw-elevation-panel": 8,
 	"--dsw-elevation-prominent": 16
 };
-var WINDOWS = ":is(body > [role=\"presentation\"] > [role=\"dialog\"][aria-modal=\"true\"], [data-dockkit-float])";
+var PORTAL_ROOT$1 = ":is(body, body > [data-document-portal])";
+var WINDOWS = `:is(${PORTAL_ROOT$1} > [role="presentation"] > [role="dialog"][aria-modal="true"], ${PORTAL_ROOT$1} > [role="dialog"][aria-modal="true"], [data-dockkit-float])`;
 var declare = (scheme, entries) => entries.map(([name, level]) => `${name}: var(--dsw-elevation-stroke), ${DEPTH[level][scheme]};`).join(" ");
 var ELEVATION_CSS = ["light", "dark"].map((scheme) => {
 	const body = scheme === "dark" ? "body[data-acrylic-fluent][data-ds-dark-theme]" : "body[data-acrylic-fluent]";
@@ -993,13 +994,15 @@ function createAdapters(document, modules) {
 var HOLD = "acrylic-popup-hold";
 var HOVER_CARD = "div[style*=\"--dsh-hover-preview-fade\"]";
 var BACKING_IN = "acrylic-backing-in";
+var PORTAL_ROOT = ":is(body, body > [data-document-portal])";
 var POPUP_SELECTOR = [
 	"[data-menu-material]",
-	"body > [role=\"presentation\"]:has(> [role=\"dialog\"][aria-modal=\"true\"])",
-	"body > :is([role=\"dialog\"], [role=\"menu\"], [role=\"listbox\"]):not([aria-modal=\"true\"])",
+	`${PORTAL_ROOT} > [role="presentation"]:has(> [role="dialog"][aria-modal="true"])`,
+	`${PORTAL_ROOT} > [role="dialog"][aria-modal="true"]`,
+	`${PORTAL_ROOT} > :is([role="dialog"], [role="menu"], [role="listbox"]):not([aria-modal="true"])`,
 	`body > span > ${HOVER_CARD}`,
-	"body > ul",
-	"body > div:has(> [role=\"tree\"])",
+	`${PORTAL_ROOT} > ul`,
+	`${PORTAL_ROOT} > div:has(> [role="tree"])`,
 	"[role=\"tooltip\"]",
 	`[${POPUP_ATTRIBUTE}]`
 ].join(",");
@@ -1319,7 +1322,7 @@ function createMotion(document, window, { onSettle } = {}) {
 	function describe(popup) {
 		const declared = popup.getAttribute(POPUP_ATTRIBUTE);
 		if (declared === "tooltip" || declared === null && popup.matches("[role=\"tooltip\"]")) return { kind: "tooltip" };
-		if (declared === "dialog") return { kind: "dialog" };
+		if (declared === "dialog" || declared === null && popup.matches("[role=\"dialog\"][aria-modal=\"true\"]")) return { kind: "dialog" };
 		const dialog = declared === null && popup.matches("[role=\"presentation\"]") && popup.querySelector(":scope > [role=\"dialog\"][aria-modal=\"true\"]");
 		if (dialog) return {
 			kind: "modal",
@@ -1395,13 +1398,19 @@ function createMotion(document, window, { onSettle } = {}) {
 			for (const [popup, info] of tracked) measure(popup, info);
 		});
 	};
+	function portalOf(root) {
+		const parent = root.parentElement;
+		return parent instanceof window.HTMLElement && parent.parentElement === document.body && parent.hasAttribute("data-document-portal") ? parent : null;
+	}
 	function start(popup) {
 		if (!enabled || !popup.isConnected) return;
 		const root = rootOf(popup);
+		const portal = portalOf(root);
 		const box = anchored(popup) ? boxOf(popup) : null;
 		const info = {
 			...describe(popup),
 			root,
+			portal,
 			scroll: scrollState(popup),
 			backing: backingOf(window, popup),
 			state: null,
@@ -1443,7 +1452,8 @@ function createMotion(document, window, { onSettle } = {}) {
 	}
 	function ghost(popup, node, info, record) {
 		const parent = record.target;
-		if (!enabled || reduce.matches || document.hidden || !parent.isConnected) return;
+		const portalDetached = !parent.isConnected && info.portal !== null && parent === info.portal && document.body?.isConnected === true;
+		if (!enabled || reduce.matches || document.hidden || !parent.isConnected && !portalDetached) return;
 		if (node.hasAttribute("hidden") || popup.matches(`[hidden],[data-closing],${IN_PHASED}`)) return;
 		if (node.querySelector(GHOST_SKIP) || node.getElementsByTagName("*").length > GHOST_MAX_NODES) return;
 		const clone = node.cloneNode(true);
@@ -1451,10 +1461,21 @@ function createMotion(document, window, { onSettle } = {}) {
 		if (!target) return;
 		detachGhost(clone);
 		if (info.box) pinBox(target, info.box);
-		const next = record.nextSibling?.parentNode === parent ? record.nextSibling : null;
-		parent.insertBefore(clone, next);
+		let mount = clone;
+		if (portalDetached && info.portal) {
+			const wrapper = info.portal.cloneNode(false);
+			wrapper.setAttribute("data-acrylic-ghost", "");
+			wrapper.setAttribute("aria-hidden", "true");
+			wrapper.inert = true;
+			wrapper.append(clone);
+			document.body.append(wrapper);
+			mount = wrapper;
+		} else {
+			const next = record.nextSibling?.parentNode === parent ? record.nextSibling : null;
+			parent.insertBefore(clone, next);
+		}
 		const state = info.state && window.performance.now() - info.state.time < STATE_TTL ? info.state.nodes : null;
-		const parts = [clone];
+		const parts = [mount];
 		const drop = () => {
 			for (const part of parts) {
 				part.remove();
@@ -1602,8 +1623,10 @@ function createFrameMotion(document, window) {
 	let replay = null;
 	let pinned = [];
 	function release() {
-		for (const [body, value, priority] of pinned) if (value) body.style.setProperty(COLUMN_WIDTH, value, priority);
-		else body.style.removeProperty(COLUMN_WIDTH);
+		for (const [body, hostOwned, priority] of pinned) if (hostOwned) {
+			if (body.isConnected && body.offsetWidth > 0) body.style.setProperty(COLUMN_WIDTH, `${body.offsetWidth}px`, priority);
+			else body.style.removeProperty(COLUMN_WIDTH);
+		} else body.style.removeProperty(COLUMN_WIDTH);
 		pinned = [];
 	}
 	function stop() {
@@ -1615,12 +1638,13 @@ function createFrameMotion(document, window) {
 		const widths = [];
 		for (const body of target.querySelectorAll(BODY)) if (body instanceof window.HTMLElement && body.offsetWidth) widths.push([body, body.offsetWidth]);
 		for (const [body, width] of widths) {
+			const hadInline = body.style.getPropertyValue(COLUMN_WIDTH) !== "";
 			pinned.push([
 				body,
-				body.style.getPropertyValue(COLUMN_WIDTH),
-				body.style.getPropertyPriority(COLUMN_WIDTH)
+				hadInline,
+				hadInline ? body.style.getPropertyPriority(COLUMN_WIDTH) : ""
 			]);
-			body.style.setProperty(COLUMN_WIDTH, `${width}px`);
+			body.style.setProperty(COLUMN_WIDTH, `${width}px`, "important");
 		}
 	}
 	function acquire() {

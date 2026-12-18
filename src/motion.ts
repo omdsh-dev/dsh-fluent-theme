@@ -19,12 +19,14 @@ import { createStyleSheet } from './style.ts';
 const HOLD = 'acrylic-popup-hold';
 const HOVER_CARD = 'div[style*="--dsh-hover-preview-fade"]';
 const BACKING_IN = 'acrylic-backing-in';
+const PORTAL_ROOT = ':is(body, body > [data-document-portal])';
 export const POPUP_SELECTOR = [
   '[data-menu-material]', // MenuSurface: menus, pickers, command lists, dock tab menus
-  'body > [role="presentation"]:has(> [role="dialog"][aria-modal="true"])', // modals
-  'body > :is([role="dialog"], [role="menu"], [role="listbox"]):not([aria-modal="true"])', // portaled panels
+  `${PORTAL_ROOT} > [role="presentation"]:has(> [role="dialog"][aria-modal="true"])`, // modals
+  `${PORTAL_ROOT} > [role="dialog"][aria-modal="true"]`, // bare portaled modal dialogs
+  `${PORTAL_ROOT} > :is([role="dialog"], [role="menu"], [role="listbox"]):not([aria-modal="true"])`, // portaled panels
   `body > span > ${HOVER_CARD}`, // HoverCard, in its portal span
-  'body > ul', 'body > div:has(> [role="tree"])', // portaled catalogs without a popup role
+  `${PORTAL_ROOT} > ul`, `${PORTAL_ROOT} > div:has(> [role="tree"])`, // portaled catalogs without a popup role
   '[role="tooltip"]',
   `[${POPUP_ATTRIBUTE}]`, // self-drawn popups that opt in (contract.ts)
 ].join(',');
@@ -289,6 +291,8 @@ type Shape =
 type Tracked = Shape & {
   /** What the host unmounts: the popup or its display:contents portal wrapper. */
   readonly root: Element;
+  /** DocumentPortal layer on body when the popup is portaled through one; unmounts with the portal. */
+  readonly portal: HTMLElement | null;
   readonly scroll: Scroll;
   readonly backing: Element | null;
   state: { readonly time: number; readonly nodes: StateNode[] } | null;
@@ -349,7 +353,7 @@ export function createMotion(document: Document, window: View, { onSettle }: Mot
   function describe(popup: Element): Shape {
     const declared = popup.getAttribute(POPUP_ATTRIBUTE);
     if (declared === 'tooltip' || (declared === null && popup.matches('[role="tooltip"]'))) return { kind: 'tooltip' };
-    if (declared === 'dialog') return { kind: 'dialog' };
+    if (declared === 'dialog' || (declared === null && popup.matches('[role="dialog"][aria-modal="true"]'))) return { kind: 'dialog' };
     const dialog = declared === null && popup.matches('[role="presentation"]') && popup.querySelector(':scope > [role="dialog"][aria-modal="true"]');
     if (dialog) return { kind: 'modal', dialog: indexIn(popup, dialog) };
     return { kind: 'flyout', ...slideFrom(popup.getBoundingClientRect(), origin(popup)) };
@@ -431,11 +435,19 @@ export function createMotion(document: Document, window: View, { onSettle }: Mot
     });
   };
 
+  function portalOf(root: Element): HTMLElement | null {
+    const parent = root.parentElement;
+    return parent instanceof window.HTMLElement && parent.parentElement === document.body && parent.hasAttribute('data-document-portal')
+      ? parent
+      : null;
+  }
+
   function start(popup: Element) {
     if (!enabled || !popup.isConnected) return;
     const root = rootOf(popup);
+    const portal = portalOf(root);
     const box = anchored(popup) ? boxOf(popup) : null;
-    const info: Tracked = { ...describe(popup), root, scroll: scrollState(popup), backing: backingOf(window, popup), state: null, box, entering: true };
+    const info: Tracked = { ...describe(popup), root, portal, scroll: scrollState(popup), backing: backingOf(window, popup), state: null, box, entering: true };
     const animations = enter(popup, info);
     for (const [element] of tracked) {
       if (!element.isConnected) { tracked.delete(element); sizes.unobserve(element); }
@@ -475,9 +487,14 @@ export function createMotion(document: Document, window: View, { onSettle }: Mot
   }
 
   // `node` is the removed root; the popup is either that node or inside it.
+  // DocumentPortal unmounts by emptying its `[data-document-portal]` layer and
+  // removing that layer from body in the same commit, so `parent` is already
+  // disconnected when the microtask runs: wrap the clone in a shallow copy of
+  // the portal layer (preserving `data-plugin` style scopes) on body.
   function ghost(popup: Element, node: Element, info: Tracked, record: MutationRecord) {
     const parent = record.target;
-    if (!enabled || reduce.matches || document.hidden || !parent.isConnected) return;
+    const portalDetached = !parent.isConnected && info.portal !== null && parent === info.portal && document.body?.isConnected === true;
+    if (!enabled || reduce.matches || document.hidden || (!parent.isConnected && !portalDetached)) return;
     // Preview HoverCards already faded in their host-owned closing phase.
     if (node.hasAttribute('hidden') || popup.matches(`[hidden],[data-closing],${IN_PHASED}`)) return;
     if (node.querySelector(GHOST_SKIP) || node.getElementsByTagName('*').length > GHOST_MAX_NODES) return;
@@ -487,10 +504,21 @@ export function createMotion(document: Document, window: View, { onSettle }: Mot
     detachGhost(clone);
     // Placed before insertion, so the clone never lays out against the viewport.
     if (info.box) pinBox(target, info.box);
-    const next = record.nextSibling?.parentNode === parent ? record.nextSibling : null;
-    parent.insertBefore(clone, next);
+    let mount: HTMLElement = clone;
+    if (portalDetached && info.portal) {
+      const wrapper = info.portal.cloneNode(false) as HTMLElement;
+      wrapper.setAttribute('data-acrylic-ghost', '');
+      wrapper.setAttribute('aria-hidden', 'true');
+      wrapper.inert = true;
+      wrapper.append(clone);
+      document.body.append(wrapper);
+      mount = wrapper;
+    } else {
+      const next = record.nextSibling?.parentNode === parent ? record.nextSibling : null;
+      parent.insertBefore(clone, next);
+    }
     const state = info.state && window.performance.now() - info.state.time < STATE_TTL ? info.state.nodes : null;
-    const parts: Element[] = [clone];
+    const parts: Element[] = [mount];
     const drop = () => { for (const part of parts) { part.remove(); ghosts.delete(part); } };
     try {
       pinGhost(window, target, state);
