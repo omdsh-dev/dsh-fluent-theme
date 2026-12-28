@@ -492,7 +492,8 @@ var HOST_CLASSES = {
 	quoteAction: ["@deepseek-ai/dsh-message-quotes/QuoteSelection.module.css", "action"],
 	turnRail: ["@deepseek-ai/dsh-client-ui-chat/TurnNavigator.module.css", "frame"],
 	searchResultRow: ["@deepseek-ai/dsh-client-ui-workspace/Rows.module.css", "searchResultRow"],
-	frame: ["@deepseek-ai/dsh-client-ui-layout/AppFrame.module.css", "frame"]
+	frame: ["@deepseek-ai/dsh-client-ui-layout/AppFrame.module.css", "frame"],
+	trajectoryView: ["@deepseek-ai/dsh-client-ui-trajectory/views.module.css", "root"]
 };
 /**
 * Packages that replace a host module and keep its class names, as further
@@ -865,8 +866,10 @@ body[data-acrylic-fluent] ${COMPOSER_CARD}:has(${COMPOSER_INPUT}:focus) {
   outline-offset: -1px;
 }
 /* Sidebar tree rows have mouse semantics but no tab stop. Indicate focus in
-   their existing action buttons without changing the host keyboard model. */
-body[data-acrylic-fluent] :is([role="treeitem"][data-row-key]${searchRows ? `, ${searchRows}` : ""}):has(:focus-visible:not([data-dsh-automatic-focus])) {
+   their existing action buttons without changing the host keyboard model. The
+   host hides its own ring on both marks; since 0.4 it sets the second on a
+   control whose focus the pointer owns. */
+body[data-acrylic-fluent] :is([role="treeitem"][data-row-key]${searchRows ? `, ${searchRows}` : ""}):has(:focus-visible:not([data-dsh-automatic-focus], [data-dsh-pointer-focus])) {
   outline: 1px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -1px;
 }
@@ -1669,7 +1672,8 @@ function createFrameMotion(document, window) {
 			attributeFilter: [
 				"style",
 				"data-animating",
-				"data-dragging"
+				"data-dragging",
+				"data-rightbar-instant"
 			]
 		});
 		return true;
@@ -1836,6 +1840,8 @@ var ACTION_TARGETS = [
 	"nav a[href],[role=\"navigation\"] a[href]",
 	"tr[data-trajectory-row-key][tabindex=\"0\"]"
 ].join(",");
+var RENDERERS = ".monaco-editor,.xterm,.cm-scroller";
+`${RENDERERS}`;
 var REVEAL_ANCHOR = "--acrylic-reveal-";
 var hostAnchorNames = (value) => value.split(",").map((name) => name.trim()).filter((name) => name.startsWith("--") && !name.startsWith("--acrylic-reveal-"));
 function actionSelector(modules) {
@@ -1959,7 +1965,7 @@ var REVEAL_INLINE_CODE = ":not(pre) > code";
 var REVEAL_FIELDS = "input:not([type=\"hidden\"]):not([type=\"file\"]):not([type=\"range\"]):not([type=\"color\"]),textarea,select,[role=\"textbox\"],[role=\"searchbox\"],[role=\"combobox\"],[contenteditable=\"true\"]";
 var REVEAL_TARGETS = `${ACTION_TARGETS},${REVEAL_FIELDS},${REVEAL_INLINE_CODE}`;
 var REVEAL_LAYERS = `[${POPUP_ATTRIBUTE}],[data-menu-material],[role="menu"],[role="dialog"],[role="alertdialog"],[role="listbox"],[role="tooltip"],[data-composer-overlay],[data-dockkit-float],[style*="--dsh-hover-preview-fade"]`;
-var REVEAL_EXCLUDED = `[${NO_REVEAL_ATTRIBUTE}],[hidden],[inert],[aria-hidden="true"],[data-closing],[data-acrylic-ghost],[data-acrylic-reveal],[data-width-handle],[data-dockkit-divider],[data-dockkit-float-resize],.monaco-editor,.xterm`;
+var REVEAL_EXCLUDED = `[${NO_REVEAL_ATTRIBUTE}],[hidden],[inert],[aria-hidden="true"],[data-closing],[data-acrylic-ghost],[data-acrylic-reveal],[data-width-handle],[data-dockkit-divider],[data-dockkit-float-resize],${RENDERERS}`;
 var REVEAL_CSS = `
 [data-acrylic-reveal] { --reveal-rgb:255 255 255;position:fixed;pointer-events:none;z-index:var(--reveal-z,0);box-sizing:border-box;border:1px solid transparent;border-radius:var(--reveal-radius,2px);background:radial-gradient(72px circle at var(--reveal-x) var(--reveal-y),rgb(var(--reveal-rgb) / var(--reveal-surface)),transparent) padding-box; }
 [data-acrylic-reveal]::before { content:'';position:absolute;inset:-1px;border-radius:inherit;padding:1px;background:radial-gradient(80px circle at var(--reveal-x) var(--reveal-y),rgb(var(--reveal-rgb) / var(--reveal-border)),transparent);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude; }
@@ -2111,7 +2117,7 @@ function createReveal(document, window, modules) {
 		overlays.clear();
 	}
 	function control(node) {
-		if (!node || node.closest(`[data-acrylic-no-reveal],[hidden],[inert],[data-closing],[data-acrylic-ghost],.monaco-editor,.xterm`) || quiet && node.closest(quiet)) return null;
+		if (!node || node.closest(`[data-acrylic-no-reveal],[hidden],[inert],[data-closing],[data-acrylic-ghost],.monaco-editor,.xterm,.cm-scroller`) || quiet && node.closest(quiet)) return null;
 		const editor = node.closest(COMPOSER_INPUT);
 		if (editor) return editor.closest(COMPOSER_CARD);
 		const inlineCode = node.closest(REVEAL_INLINE_CODE);
@@ -2377,7 +2383,7 @@ function createReveal(document, window, modules) {
 		let dirty = false;
 		for (const record of records) {
 			const target = record.target;
-			if (!(target instanceof window.Element) || target.closest(".xterm,.monaco-editor,[data-acrylic-reveal]")) continue;
+			if (!(target instanceof window.Element) || target.closest(`.monaco-editor,.xterm,.cm-scroller,[data-acrylic-reveal]`)) continue;
 			if (record.type === "attributes") {
 				const known = portals.delete(target);
 				const matches = target.matches(portalSelector);
@@ -2393,7 +2399,7 @@ function createReveal(document, window, modules) {
 				}
 				if ([...overlays.keys()].some((control) => node.contains(control))) dirty = true;
 			}
-			for (const node of record.addedNodes) if (node instanceof window.Element && !node.matches("[data-acrylic-reveal],.xterm,.monaco-editor")) {
+			for (const node of record.addedNodes) if (node instanceof window.Element && !node.matches(`[data-acrylic-reveal],.monaco-editor,.xterm,.cm-scroller`)) {
 				if (collectPortals(node)) dirty = true;
 			}
 		}
@@ -2553,7 +2559,7 @@ function createPressMotion(document, window, modules, refresh) {
 		return target instanceof window.HTMLElement ? target : null;
 	}
 	function available(target) {
-		return target.isConnected && !target.matches(":disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"],[data-unavailable]") && !target.closest("[hidden],[inert],[aria-hidden=\"true\"],[data-closing],[data-acrylic-ghost],[data-acrylic-reveal],[data-width-handle],[data-dockkit-divider],[data-dockkit-float-resize],.monaco-editor,.xterm") && window.getComputedStyle(target).getPropertyValue("-webkit-app-region") !== "drag";
+		return target.isConnected && !target.matches(":disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"],[data-unavailable]") && !target.closest("[hidden],[inert],[aria-hidden=\"true\"],[data-closing],[data-acrylic-ghost],[data-acrylic-reveal],[data-width-handle],[data-dockkit-divider],[data-dockkit-float-resize],.monaco-editor,.xterm,.cm-scroller") && window.getComputedStyle(target).getPropertyValue("-webkit-app-region") !== "drag";
 	}
 	function childrenSafe(target, positioned) {
 		const children = target.querySelectorAll("*");
@@ -2916,13 +2922,16 @@ var CANVAS_RULES = (() => {
 		sidebarSolid: `color-mix(in srgb, var(${kept("--dsw-specific-sidebar-fill")}) 94%, transparent)`
 	};
 })();
-function wallpaperCss(shell) {
+function wallpaperCss(shell, trajectoryView) {
 	const FRAME = `body[data-acrylic-wallpaper] ${shell}`;
 	const FLUENT_FRAME = `body[data-acrylic-wallpaper][data-acrylic-fluent] ${shell}`;
 	const TERMINAL_HOST = `${FRAME} :has(> .xterm)`;
 	const TERMINAL_SURFACE = `${FRAME} .xterm:has(.xterm-rows) :is(.xterm-scrollable-element,.xterm-viewport)`;
-	const TRAJECTORY = `${FRAME} [data-conversation-composer-overlay]`;
+	const TRAJECTORY = `${FRAME} :is([data-conversation-composer-overlay]${trajectoryView ? `, ${trajectoryView}` : ""})`;
 	const TRAJECTORY_DETAILS = `${TRAJECTORY} aside:has(> [aria-controls="trajectory-detail-panel"])`;
+	const PLUGIN_BAR = `${FRAME} [data-plugin-bar]:not([data-natural])`;
+	const PLUGIN_NARROW_BARS = [`${FRAME} [data-plugin-bar] ~ [data-compact] nav[data-mobile] > div:first-child`, `${FRAME} [data-plugin-bar] ~ [data-compact] > div > div:first-child`].join(",\n");
+	const CODE_GUTTERS = `${FRAME} .cm-editor .cm-gutters`;
 	return `
 body[data-acrylic-wallpaper] { isolation: isolate; --acrylic-tint-rgb: ${TINT.light}; }
 body[data-acrylic-wallpaper][data-ds-dark-theme] { --acrylic-tint-rgb: ${TINT.dark}; }
@@ -2987,7 +2996,7 @@ ${FLUENT_FRAME}[data-animating]:not([data-rightbar-instant], [data-rightbar-full
 /* The trajectory view paints layer tokens, not the canvas: its root, toolbar,
    table pane and table with layer-1, the timeline plot with layer-2. Clear the
    containers so the reading-surface tint shows through, matched by semantic
-   anchors only (the view root is the conversation's composer overlay). Inside
+   anchors below the view root. Inside
    the details panel layer-1 is cleared as a token, so its many sections follow;
    the toolbar's switch thumb and the timeline's selection dimming keep theirs.
    The plot keeps a faint layer-2 band to stay apart from the table. */
@@ -3022,6 +3031,22 @@ ${FRAME} [data-plugin-bar][data-natural]::before { background: transparent; }
     height: var(--plugin-header-compact-height, var(--plugin-header-rest-height));
     backdrop-filter: blur(30px);
   }
+}
+/* Since DSH 0.4 that header is a plain sticky bar painting the canvas itself;
+   the narrow layout adds two more below it, and the code viewer's line numbers
+   stick to the left edge the same way. All of them hide what scrolls beneath,
+   so give them the same fill-less blur. The header takes it on a pseudo-element
+   for its fixed descendants; it is a stacking context, as sticky boxes are. */
+${PLUGIN_BAR}::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+}
+${PLUGIN_BAR}::before,
+${PLUGIN_NARROW_BARS},
+${CODE_GUTTERS} { background: ${CANVAS_RULES.solid}; }
+@supports (backdrop-filter: blur(1px)) {
+  ${PLUGIN_BAR}::before,
+  ${PLUGIN_NARROW_BARS},
+  ${CODE_GUTTERS} { background: transparent; backdrop-filter: blur(30px); }
 }
 /* The narrow-window drawer slides the sidebar over the mask and conversation:
    in-app acrylic on a pseudo-element, as on composer cards, so the column
@@ -3136,7 +3161,7 @@ function createNoise(document) {
 	return canvas.toDataURL("image/png");
 }
 function createWallpaper(document, window, modules) {
-	const render = () => wallpaperCss(shellFrame(modules));
+	const render = () => wallpaperCss(shellFrame(modules), modules.select("trajectoryView"));
 	const sheet = createStyleSheet(document, PLUGIN_ID, render());
 	const unsubscribe = modules.subscribe(() => sheet.set(render()));
 	const layer = document.createElement("div");

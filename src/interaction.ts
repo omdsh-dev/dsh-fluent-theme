@@ -14,7 +14,11 @@ export const ACTION_TARGETS = [
   'tr[data-trajectory-row-key][tabindex="0"]',
 ].join(',');
 export const ACTION_FIELDS = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[contenteditable]:not([contenteditable="false"])';
-export const ACTION_EXCLUDED = '[hidden],[inert],[aria-hidden="true"],[data-closing],[data-acrylic-ghost],[data-acrylic-reveal],[data-width-handle],[data-dockkit-divider],[data-dockkit-float-resize],.monaco-editor,.xterm';
+// Editors and terminals draw their own content and rebuild it while scrolling.
+// CodeMirror marks its content as a textbox even when read-only; its panels
+// (the find bar) sit outside .cm-scroller and keep their controls.
+export const RENDERERS = '.monaco-editor,.xterm,.cm-scroller';
+export const ACTION_EXCLUDED = `[hidden],[inert],[aria-hidden="true"],[data-closing],[data-acrylic-ghost],[data-acrylic-reveal],[data-width-handle],[data-dockkit-divider],[data-dockkit-float-resize],${RENDERERS}`;
 export const ACTION_DISABLED = ':disabled,[aria-disabled="true"],[aria-busy="true"],[data-unavailable]';
 // Reveal anchors each light to the control it lights (reveal.ts); those names
 // are not host popup anchors.

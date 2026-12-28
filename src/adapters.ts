@@ -58,8 +58,10 @@ body[data-acrylic-fluent] ${COMPOSER_CARD}:has(${COMPOSER_INPUT}:focus) {
   outline-offset: -1px;
 }
 /* Sidebar tree rows have mouse semantics but no tab stop. Indicate focus in
-   their existing action buttons without changing the host keyboard model. */
-body[data-acrylic-fluent] :is([role="treeitem"][data-row-key]${searchRows ? `, ${searchRows}` : ''}):has(:focus-visible:not([data-dsh-automatic-focus])) {
+   their existing action buttons without changing the host keyboard model. The
+   host hides its own ring on both marks; since 0.4 it sets the second on a
+   control whose focus the pointer owns. */
+body[data-acrylic-fluent] :is([role="treeitem"][data-row-key]${searchRows ? `, ${searchRows}` : ''}):has(:focus-visible:not([data-dsh-automatic-focus], [data-dsh-pointer-focus])) {
   outline: 1px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -1px;
 }

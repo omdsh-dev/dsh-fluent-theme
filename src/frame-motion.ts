@@ -7,7 +7,9 @@ import type { Feature } from './feature.ts';
 // still replayed here with the frame's own computed timing, replacing the host
 // transition, because the replay is what lets the transcript keep its final
 // width (below). Drags, viewport solves and the host's instant and fullscreen
-// presentations stay unanimated, as in the host.
+// presentations stay unanimated, as in the host. Since 0.4 a Session switch
+// reports its right panel as instant, which also ends a transition in progress
+// without necessarily changing the columns: that attribute alone stops a replay.
 //
 // Each conversation body also publishes its width to its parent from a
 // ResizeObserver, and the whole transcript inherits that custom property: on
@@ -84,7 +86,7 @@ export function createFrameMotion(document: Document, window: View): Feature<boo
     const candidate = document.querySelector('[data-shell-bottom]')?.parentElement;
     if (!(candidate instanceof window.HTMLElement) || !candidate.querySelector(':scope > [data-rightbar-col]')) return false;
     frame = candidate;
-    observer.observe(frame, { attributes: true, attributeOldValue: true, attributeFilter: ['style', 'data-animating', 'data-dragging'] });
+    observer.observe(frame, { attributes: true, attributeOldValue: true, attributeFilter: ['style', 'data-animating', 'data-dragging', 'data-rightbar-instant'] });
     return true;
   }
   // The frame's declared transition for its columns, which the host turns off

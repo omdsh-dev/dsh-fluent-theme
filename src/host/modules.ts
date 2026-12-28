@@ -33,6 +33,8 @@ export const HOST_CLASSES = {
   searchResultRow: ['@deepseek-ai/dsh-client-ui-workspace/Rows.module.css', 'searchResultRow'],
   // The shell frame (shellFrame below).
   frame: ['@deepseek-ai/dsh-client-ui-layout/AppFrame.module.css', 'frame'],
+  // The trajectory view root; DSH 0.4 dropped its composer overlay attribute.
+  trajectoryView: ['@deepseek-ai/dsh-client-ui-trajectory/views.module.css', 'root'],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type HostClassName = keyof typeof HOST_CLASSES;

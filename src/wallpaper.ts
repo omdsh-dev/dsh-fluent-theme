@@ -48,7 +48,7 @@ const CANVAS_RULES = (() => {
   };
 })();
 
-function wallpaperCss(shell: string): string {
+function wallpaperCss(shell: string, trajectoryView: string | null): string {
   const FRAME = `body[data-acrylic-wallpaper] ${shell}`;
   // Win10 mode replays the frame's column transition (frame-motion.ts).
   const FLUENT_FRAME = `body[data-acrylic-wallpaper][data-acrylic-fluent] ${shell}`;
@@ -60,9 +60,19 @@ function wallpaperCss(shell: string): string {
   // xterm's own scroll surface, painted only by the DOM renderer.
   const TERMINAL_SURFACE = `${FRAME} .xterm:has(.xterm-rows) :is(.xterm-scrollable-element,.xterm-viewport)`;
   // The trajectory view root and its details panel (whose resize handle names
-  // the panel). The stats view shares the overlay attribute but paints nothing.
-  const TRAJECTORY = `${FRAME} [data-conversation-composer-overlay]`;
+  // the panel). Through DSH 0.3 the root carries the composer overlay attribute,
+  // which the stats view shares but paints nothing; 0.4 dropped it and left the
+  // root without an anchor, so its module class is matched as well.
+  const TRAJECTORY = `${FRAME} :is([data-conversation-composer-overlay]${trajectoryView ? `, ${trajectoryView}` : ''})`;
   const TRAJECTORY_DETAILS = `${TRAJECTORY} aside:has(> [aria-controls="trajectory-detail-panel"])`;
+  // The plugin manager's header since DSH 0.4 (never data-natural), and the
+  // search and back bars that stick below it in the narrow layout.
+  const PLUGIN_BAR = `${FRAME} [data-plugin-bar]:not([data-natural])`;
+  const PLUGIN_NARROW_BARS = [
+    `${FRAME} [data-plugin-bar] ~ [data-compact] nav[data-mobile] > div:first-child`,
+    `${FRAME} [data-plugin-bar] ~ [data-compact] > div > div:first-child`,
+  ].join(',\n');
+  const CODE_GUTTERS = `${FRAME} .cm-editor .cm-gutters`;
   return `
 body[data-acrylic-wallpaper] { isolation: isolate; --acrylic-tint-rgb: ${TINT.light}; }
 body[data-acrylic-wallpaper][data-ds-dark-theme] { --acrylic-tint-rgb: ${TINT.dark}; }
@@ -127,7 +137,7 @@ ${FLUENT_FRAME}[data-animating]:not([data-rightbar-instant], [data-rightbar-full
 /* The trajectory view paints layer tokens, not the canvas: its root, toolbar,
    table pane and table with layer-1, the timeline plot with layer-2. Clear the
    containers so the reading-surface tint shows through, matched by semantic
-   anchors only (the view root is the conversation's composer overlay). Inside
+   anchors below the view root. Inside
    the details panel layer-1 is cleared as a token, so its many sections follow;
    the toolbar's switch thumb and the timeline's selection dimming keep theirs.
    The plot keeps a faint layer-2 band to stay apart from the table. */
@@ -162,6 +172,22 @@ ${FRAME} [data-plugin-bar][data-natural]::before { background: transparent; }
     height: var(--plugin-header-compact-height, var(--plugin-header-rest-height));
     backdrop-filter: blur(30px);
   }
+}
+/* Since DSH 0.4 that header is a plain sticky bar painting the canvas itself;
+   the narrow layout adds two more below it, and the code viewer's line numbers
+   stick to the left edge the same way. All of them hide what scrolls beneath,
+   so give them the same fill-less blur. The header takes it on a pseudo-element
+   for its fixed descendants; it is a stacking context, as sticky boxes are. */
+${PLUGIN_BAR}::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+}
+${PLUGIN_BAR}::before,
+${PLUGIN_NARROW_BARS},
+${CODE_GUTTERS} { background: ${CANVAS_RULES.solid}; }
+@supports (backdrop-filter: blur(1px)) {
+  ${PLUGIN_BAR}::before,
+  ${PLUGIN_NARROW_BARS},
+  ${CODE_GUTTERS} { background: transparent; backdrop-filter: blur(30px); }
 }
 /* The narrow-window drawer slides the sidebar over the mask and conversation:
    in-app acrylic on a pseudo-element, as on composer cards, so the column
@@ -282,7 +308,7 @@ export interface WallpaperState {
 }
 
 export function createWallpaper(document: Document, window: Window & typeof globalThis, modules: HostModules): Feature<WallpaperState | null> {
-  const render = () => wallpaperCss(shellFrame(modules));
+  const render = () => wallpaperCss(shellFrame(modules), modules.select('trajectoryView'));
   const sheet = createStyleSheet(document, PLUGIN_ID, render());
   const unsubscribe = modules.subscribe(() => sheet.set(render()));
   const layer = document.createElement('div');

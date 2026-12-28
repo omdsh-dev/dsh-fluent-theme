@@ -4,7 +4,7 @@ import { createStyleSheet } from './style.ts';
 import { COMPOSER_CARD, COMPOSER_INPUT } from './composer.ts';
 import type { HostModules } from './host/modules.ts';
 import { createPressLight, PRESS_CSS, PRESS_RADIUS, type PressLight } from './press.ts';
-import { ACTION_TARGETS, actionSelector, hostAnchorNames, REVEAL_ANCHOR } from './interaction.ts';
+import { ACTION_TARGETS, actionSelector, hostAnchorNames, RENDERERS, REVEAL_ANCHOR } from './interaction.ts';
 import { insideProjection, pressGeometry } from './press-geometry.ts';
 
 // Resolve real controls at the pointer, not component names or whole DOM lists.
@@ -15,7 +15,7 @@ const REVEAL_FIELDS = 'input:not([type="hidden"]):not([type="file"]):not([type="
 export const REVEAL_TARGETS = `${ACTION_TARGETS},${REVEAL_FIELDS},${REVEAL_INLINE_CODE}`;
 const REVEAL_LAYERS = `[${POPUP_ATTRIBUTE}],[data-menu-material],[role="menu"],[role="dialog"],[role="alertdialog"],[role="listbox"],[role="tooltip"],[data-composer-overlay],[data-dockkit-float],[style*="--dsh-hover-preview-fade"]`;
 // Opted out by other plugins (contract.ts), or not a live control.
-const REVEAL_EXCLUDED = `[${NO_REVEAL_ATTRIBUTE}],[hidden],[inert],[aria-hidden="true"],[data-closing],[data-acrylic-ghost],[data-acrylic-reveal],[data-width-handle],[data-dockkit-divider],[data-dockkit-float-resize],.monaco-editor,.xterm`;
+const REVEAL_EXCLUDED = `[${NO_REVEAL_ATTRIBUTE}],[hidden],[inert],[aria-hidden="true"],[data-closing],[data-acrylic-ghost],[data-acrylic-reveal],[data-width-handle],[data-dockkit-divider],[data-dockkit-float-resize],${RENDERERS}`;
 export const REVEAL_CSS = `
 [data-acrylic-reveal] { --reveal-rgb:255 255 255;position:fixed;pointer-events:none;z-index:var(--reveal-z,0);box-sizing:border-box;border:1px solid transparent;border-radius:var(--reveal-radius,2px);background:radial-gradient(72px circle at var(--reveal-x) var(--reveal-y),rgb(var(--reveal-rgb) / var(--reveal-surface)),transparent) padding-box; }
 [data-acrylic-reveal]::before { content:'';position:absolute;inset:-1px;border-radius:inherit;padding:1px;background:radial-gradient(80px circle at var(--reveal-x) var(--reveal-y),rgb(var(--reveal-rgb) / var(--reveal-border)),transparent);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude; }
@@ -171,7 +171,7 @@ export function createReveal(document: Document, window: Window & typeof globalT
   function control(node: Element | null): Element | null {
     // Icons commonly carry aria-hidden=true inside a valid button; check the
     // resolved control's ancestors below, not the decorative event target.
-    if (!node || node.closest(`[${NO_REVEAL_ATTRIBUTE}],[hidden],[inert],[data-closing],[data-acrylic-ghost],.monaco-editor,.xterm`) || (quiet && node.closest(quiet))) return null;
+    if (!node || node.closest(`[${NO_REVEAL_ATTRIBUTE}],[hidden],[inert],[data-closing],[data-acrylic-ghost],${RENDERERS}`) || (quiet && node.closest(quiet))) return null;
     const editor = node.closest(COMPOSER_INPUT);
     if (editor) return editor.closest(COMPOSER_CARD);
     // An inline code chip owns the visual pill border and fill even when it
@@ -373,7 +373,7 @@ export function createReveal(document: Document, window: Window & typeof globalT
       const target = record.target;
       // These renderers churn through rows/text continuously and cannot host
       // reveal controls. Skip their batches before any descendant queries.
-      if (!(target instanceof window.Element) || target.closest('.xterm,.monaco-editor,[data-acrylic-reveal]')) continue;
+      if (!(target instanceof window.Element) || target.closest(`${RENDERERS},[data-acrylic-reveal]`)) continue;
       if (record.type === 'attributes') {
         const known = portals.delete(target);
         const matches = target.matches(portalSelector);
@@ -386,7 +386,7 @@ export function createReveal(document: Document, window: Window & typeof globalT
         for (const portal of portals) if (node.contains(portal)) { portals.delete(portal); dirty = true; }
         if ([...overlays.keys()].some(control => node.contains(control))) dirty = true;
       }
-      for (const node of record.addedNodes) if (node instanceof window.Element && !node.matches('[data-acrylic-reveal],.xterm,.monaco-editor')) {
+      for (const node of record.addedNodes) if (node instanceof window.Element && !node.matches(`[data-acrylic-reveal],${RENDERERS}`)) {
         if (collectPortals(node)) dirty = true;
       }
     }
