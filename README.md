@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="icon.png" width="88" alt="Win10 Fluent Theme" />
+<img src="icon.svg" width="88" alt="Win10 Fluent Theme" />
 
 # Win10 Fluent Theme
 

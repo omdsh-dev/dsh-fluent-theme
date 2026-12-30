@@ -53,7 +53,7 @@ pnpm pack
 - 验证「隐藏变更文件悬浮预览」开关、持久化、恢复默认与停用插件后的宿主恢复。
 - 验证 Reveal、实体按压、右键菜单、悬浮卡、对话框、引用文本、插件更新面板、侧栏开合、文本选择、减少动态效果与高对比度模式。
 - 分别验证单独启用本主题，以及与 Mermaid、行内代码复制组合使用；关闭主题时另外两个插件须保持可用。
-- 依次运行 `pnpm typecheck`、`pnpm build`、`pnpm pack`，检查压缩包包含 `index.js`、`client.js`、`cordis.patch.yml`、`icon.png`、`locale`、`README.md`、`README.zh-CN.md` 与 `LICENSE`，并同步审查源码与生成产物差异。
+- 依次运行 `pnpm typecheck`、`pnpm build`、`pnpm pack`，检查压缩包包含 `index.js`、`client.js`、`cordis.patch.yml`、`icon.svg`、`locale`、`README.md`、`README.zh-CN.md` 与 `LICENSE`，并同步审查源码与生成产物差异。
 
 ## CI、发布与迁移维护
 
